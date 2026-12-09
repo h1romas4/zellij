@@ -258,6 +258,17 @@ pub struct BackgroundImage {
 }
 
 impl BackgroundImage {
+    pub fn new(path: impl Into<String>) -> Self {
+        Self {
+            path: path.into(),
+            fit: BackgroundImageFit::default(),
+            horizontal_align: BackgroundImageHorizontalAlign::default(),
+            vertical_align: BackgroundImageVerticalAlign::default(),
+            opacity: 1.0,
+            brightness: 1.0,
+        }
+    }
+
     fn from_kdl(node: &KdlNode) -> Result<Self, ConfigError> {
         let error = |message: String| {
             ConfigError::new_kdl_error(message, node.span().offset(), node.span().len())

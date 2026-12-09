@@ -742,6 +742,18 @@ web_client {
 // configuration at all.
 //
 // terminal {
+//     // Background image, drawn behind the default cell background. JPEG and
+//     // PNG are supported. The path must be absolute on the machine where the
+//     // terminal window runs; an empty path disables the image.
+//     //
+//     // fit: "cover" fills the window and may crop; "contain" shows the whole
+//     // image and fills unused space with the terminal background color.
+//     // horizontal_align: "left", "center" (default), or "right".
+//     // vertical_align: "top", "middle" (default), or "bottom".
+//     // opacity and brightness range from 0.0 to 1.0; both default to 1.0.
+//     // Window opacity and opacity_mode still apply independently.
+//     background_image "/home/user/Pictures/wallpaper.jpg" fit="cover" horizontal_align="center" vertical_align="middle" opacity=0.5 brightness=0.7
+//
 //     // Font family to render with, resolved through the system's font
 //     // configuration. An unresolvable family falls back to the built-in font.
 //     font "Iosevka Term"
