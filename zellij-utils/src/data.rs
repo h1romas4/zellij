@@ -5821,6 +5821,7 @@ setting_keys! {
     AttentionBadgeColorWorking => (AttentionBadgeColors, "working", false, Colour),
     AttentionBadgeColorQuiet => (AttentionBadgeColors, "quiet", false, Colour),
     AttentionBadgeColorNewOutput => (AttentionBadgeColors, "new_output", false, Colour),
+    TerminalBackgroundImage => (Terminal, "background_image", false, Text),
 }
 
 impl SettingKey {
