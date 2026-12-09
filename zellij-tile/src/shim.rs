@@ -2204,6 +2204,40 @@ pub fn reconfigure(new_config: String, save_configuration_file: bool) {
     unsafe { host_run_plugin_command() };
 }
 
+/// Set the acting client's Zellij terminal background, or clear it with `None`.
+///
+/// The image path refers to the computer running the terminal window and must be absolute.
+/// This uses `reconfigure` and requires the `Reconfigure` permission. A remote terminal
+/// attached through the web server uses its local configuration instead.
+///
+/// ```no_run
+/// use zellij_tile::prelude::*;
+///
+/// let mut image = BackgroundImage::new("/home/user/Pictures/wallpaper.jpg");
+/// image.fit = BackgroundImageFit::Contain;
+/// image.brightness = 0.7;
+/// set_terminal_background_image(Some(image), false);
+/// ```
+pub fn set_terminal_background_image(
+    image: Option<zellij_utils::input::terminal::BackgroundImage>,
+    save_configuration_file: bool,
+) {
+    reconfigure(background_image_config(image), save_configuration_file);
+}
+
+fn background_image_config(
+    image: Option<zellij_utils::input::terminal::BackgroundImage>,
+) -> String {
+    use zellij_utils::input::terminal::{BackgroundImage, TerminalConfig};
+    TerminalConfig {
+        background_image: Some(image.unwrap_or_else(|| BackgroundImage::new(""))),
+        ..TerminalConfig::default()
+    }
+    .to_kdl()
+    .expect("a terminal section containing a background image is not empty")
+    .to_string()
+}
+
 pub fn read_config() -> ConfigSnapshot {
     let plugin_command = PluginCommand::ReadConfig;
     let protobuf_plugin_command: ProtobufPluginCommand = plugin_command.try_into().unwrap();
@@ -3710,7 +3744,7 @@ unsafe fn host_run_plugin_command() {}
 
 #[cfg(test)]
 mod tests {
-    use super::{read_json_byte_array_line, run_action};
+    use super::{background_image_config, read_json_byte_array_line, run_action};
     use std::collections::BTreeMap;
     use std::io::{BufRead, BufReader, Cursor};
     use zellij_utils::data::{Direction, PaneId};
@@ -3738,6 +3772,17 @@ mod tests {
             direction: Direction::Left,
         };
         assert_eq!(run_action(action, BTreeMap::new()), Ok(()));
+    }
+
+    #[test]
+    fn background_image_config_escapes_paths_and_clears_the_image() {
+        use zellij_utils::input::config::Config;
+        use zellij_utils::input::terminal::BackgroundImage;
+        let image = BackgroundImage::new("/tmp/a \"quoted\" image.jpg");
+        let config = Config::from_kdl(&background_image_config(Some(image.clone())), None).unwrap();
+        assert_eq!(config.terminal.background_image, Some(image));
+        let cleared = Config::from_kdl(&background_image_config(None), None).unwrap();
+        assert_eq!(cleared.terminal.background_image.unwrap().path, "");
     }
 
     fn read_all(input: &str, capacity: usize) -> Vec<Result<Vec<u8>, String>> {
