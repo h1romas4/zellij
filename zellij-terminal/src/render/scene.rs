@@ -35,7 +35,9 @@ use runs::{
 use units::{mark_units, push_unit, unit_extent, UnitCols};
 
 pub use images::{image_area, images_of, resident_images};
-pub use margins::{padding_rects, padding_rects_with_background, Margins};
+#[cfg(test)]
+pub use margins::padding_rects;
+pub use margins::{padding_rects_with_background, Margins};
 
 const OPAQUE: Srgb = [255, 255, 255];
 const WHOLE_GRID: usize = usize::MAX;
