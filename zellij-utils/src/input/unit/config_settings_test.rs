@@ -150,6 +150,7 @@ context_menu {
 ";
 
 const EVERY_WINDOW_SETTING_SET: &str = "terminal {
+    background_image \"/tmp/image.jpg\" fit=\"contain\" opacity=0.5
     font \"Iosevka Term\"
     font_bold \"Iosevka Term Bold\"
     font_italic \"Iosevka Term Italic\"

@@ -311,7 +311,7 @@ fn describe_entry(key: SettingKey) -> SettingInfo {
         SettingKey::TerminalBackgroundImage => info(
             "Background image",
             "Background image configured in config.kdl",
-            Block,
+            Text(TextCheck::AnyText),
             "not set",
             OnlyYou,
         ),
