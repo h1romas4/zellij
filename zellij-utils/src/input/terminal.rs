@@ -225,6 +225,143 @@ impl OpacityMode {
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BackgroundImageFit {
+    #[default]
+    Cover,
+    Contain,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BackgroundImageHorizontalAlign {
+    Left,
+    #[default]
+    Center,
+    Right,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BackgroundImageVerticalAlign {
+    Top,
+    #[default]
+    Middle,
+    Bottom,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BackgroundImage {
+    pub path: String,
+    pub fit: BackgroundImageFit,
+    pub horizontal_align: BackgroundImageHorizontalAlign,
+    pub vertical_align: BackgroundImageVerticalAlign,
+    pub opacity: f32,
+    pub brightness: f32,
+}
+
+impl BackgroundImage {
+    fn from_kdl(node: &KdlNode) -> Result<Self, ConfigError> {
+        let error = |message: String| {
+            ConfigError::new_kdl_error(message, node.span().offset(), node.span().len())
+        };
+        let path = node
+            .get(0)
+            .and_then(|entry| entry.value().as_string())
+            .ok_or_else(|| error("background_image needs a file path".to_owned()))?;
+        let choice = |name: &str, default: &str, allowed: &[&str]| -> Result<String, ConfigError> {
+            let value = match node.get(name) {
+                Some(entry) => entry
+                    .value()
+                    .as_string()
+                    .ok_or_else(|| error(format!("{} must be a string", name)))?,
+                None => default,
+            };
+            let value = value.to_ascii_lowercase();
+            if !allowed.contains(&value.as_str()) {
+                return Err(error(format!(
+                    "{} must be one of {}",
+                    name,
+                    allowed.join(", ")
+                )));
+            }
+            Ok(value)
+        };
+        let number = |name: &str| -> Result<f32, ConfigError> {
+            let Some(entry) = node.get(name) else {
+                return Ok(1.0);
+            };
+            let value = match entry.value() {
+                KdlValue::Base10Float(value) => *value,
+                value => value
+                    .as_i64()
+                    .map(|value| value as f64)
+                    .ok_or_else(|| error(format!("{} must be a number between 0 and 1", name)))?,
+            };
+            if !value.is_finite() || !(0.0..=1.0).contains(&value) {
+                return Err(error(format!("{} must be between 0 and 1", name)));
+            }
+            Ok(value as f32)
+        };
+        Ok(Self {
+            path: path.to_owned(),
+            fit: match choice("fit", "cover", &["cover", "contain"])?.as_str() {
+                "contain" => BackgroundImageFit::Contain,
+                _ => BackgroundImageFit::Cover,
+            },
+            horizontal_align: match choice(
+                "horizontal_align",
+                "center",
+                &["left", "center", "right"],
+            )?
+            .as_str()
+            {
+                "left" => BackgroundImageHorizontalAlign::Left,
+                "right" => BackgroundImageHorizontalAlign::Right,
+                _ => BackgroundImageHorizontalAlign::Center,
+            },
+            vertical_align: match choice("vertical_align", "middle", &["top", "middle", "bottom"])?
+                .as_str()
+            {
+                "top" => BackgroundImageVerticalAlign::Top,
+                "bottom" => BackgroundImageVerticalAlign::Bottom,
+                _ => BackgroundImageVerticalAlign::Middle,
+            },
+            opacity: number("opacity")?,
+            brightness: number("brightness")?,
+        })
+    }
+
+    fn to_kdl(&self) -> KdlNode {
+        let mut node = KdlNode::new("background_image");
+        node.push(self.path.clone());
+        node.insert(
+            "fit",
+            match self.fit {
+                BackgroundImageFit::Cover => "cover",
+                BackgroundImageFit::Contain => "contain",
+            },
+        );
+        node.insert(
+            "horizontal_align",
+            match self.horizontal_align {
+                BackgroundImageHorizontalAlign::Left => "left",
+                BackgroundImageHorizontalAlign::Center => "center",
+                BackgroundImageHorizontalAlign::Right => "right",
+            },
+        );
+        node.insert(
+            "vertical_align",
+            match self.vertical_align {
+                BackgroundImageVerticalAlign::Top => "top",
+                BackgroundImageVerticalAlign::Middle => "middle",
+                BackgroundImageVerticalAlign::Bottom => "bottom",
+            },
+        );
+        node.insert("opacity", self.opacity as f64);
+        node.insert("brightness", self.brightness as f64);
+        node
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TitlebarTheme {
     #[default]
     System,
@@ -503,6 +640,8 @@ impl TerminalSettings {
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TerminalConfig {
+    #[serde(default)]
+    pub background_image: Option<BackgroundImage>,
     pub font: Option<String>,
     pub font_bold: Option<String>,
     pub font_italic: Option<String>,
@@ -563,6 +702,9 @@ impl TerminalConfig {
     pub fn from_kdl(kdl: &KdlNode) -> Result<Self, ConfigError> {
         let mut window = TerminalConfig::default();
 
+        if let Some(background_image) = kdl_get_child!(kdl, "background_image") {
+            window.background_image = Some(BackgroundImage::from_kdl(background_image)?);
+        }
         for (name, field) in [
             ("font", &mut window.font),
             ("font_bold", &mut window.font_bold),
@@ -732,6 +874,9 @@ impl TerminalConfig {
         let mut node = KdlNode::new("terminal");
         let mut children = KdlDocument::new();
 
+        if let Some(background_image) = &self.background_image {
+            children.nodes_mut().push(background_image.to_kdl());
+        }
         for (name, font) in [
             ("font", &self.font),
             ("font_bold", &self.font_bold),
@@ -956,6 +1101,7 @@ impl TerminalConfig {
 
     pub fn merge(&self, other: TerminalConfig) -> Self {
         let mut merged = self.clone();
+        merged.background_image = other.background_image.or(merged.background_image);
         merged.font = other.font.or(merged.font);
         merged.font_bold = other.font_bold.or(merged.font_bold);
         merged.font_italic = other.font_italic.or(merged.font_italic);
@@ -1344,6 +1490,42 @@ fn keys_from_kdl(node: &KdlNode) -> Result<Vec<KeyWithModifier>, ConfigError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn background_image_options_round_trip_and_can_be_cleared() {
+        let configured = section(
+            "terminal {\n background_image \"/tmp/image.jpg\" fit=\"contain\" horizontal_align=\"right\" vertical_align=\"bottom\" opacity=0.4 brightness=0.6\n}",
+        ).unwrap();
+        let image = configured.background_image.as_ref().unwrap();
+        assert_eq!(image.fit, BackgroundImageFit::Contain);
+        assert_eq!(
+            image.horizontal_align,
+            BackgroundImageHorizontalAlign::Right
+        );
+        assert_eq!(image.vertical_align, BackgroundImageVerticalAlign::Bottom);
+        assert_eq!((image.opacity, image.brightness), (0.4, 0.6));
+        let serialized = configured.to_kdl().unwrap().to_string();
+        assert_eq!(section(&serialized).unwrap(), configured);
+        let cleared = section("terminal {\n background_image \"\"\n}").unwrap();
+        assert_eq!(configured.merge(cleared).background_image.unwrap().path, "");
+    }
+
+    #[test]
+    fn invalid_background_image_options_are_rejected() {
+        for value in [
+            "background_image",
+            "background_image \"a\" fit=\"stretch\"",
+            "background_image \"a\" horizontal_align=\"sideways\"",
+            "background_image \"a\" opacity=1.1",
+            "background_image \"a\" brightness=-1",
+        ] {
+            assert!(
+                section(&format!("terminal {{\n{}\n}}", value)).is_err(),
+                "{}",
+                value
+            );
+        }
+    }
     use crate::data::{BareKey, KeyModifier};
 
     fn section(kdl: &str) -> Result<TerminalConfig, ConfigError> {
