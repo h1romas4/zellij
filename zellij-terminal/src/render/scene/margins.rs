@@ -14,6 +14,7 @@ pub struct Margins {
     pub bottom: u32,
 }
 
+#[cfg(test)]
 pub fn padding_rects(
     state: &TerminalState,
     paints: &Paints,
