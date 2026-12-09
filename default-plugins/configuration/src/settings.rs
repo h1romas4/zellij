@@ -298,13 +298,23 @@ pub fn danger_warning(key: SettingKey) -> Option<&'static str> {
 }
 
 pub fn is_hidden(key: SettingKey) -> bool {
-    matches!(key, SettingKey::ClientAsyncWorkerTasks)
+    matches!(
+        key,
+        SettingKey::ClientAsyncWorkerTasks | SettingKey::TerminalBackgroundImage
+    )
 }
 
 fn describe_entry(key: SettingKey) -> SettingInfo {
     use Scope::*;
     use SettingKind::*;
     match key {
+        SettingKey::TerminalBackgroundImage => info(
+            "Background image",
+            "Background image configured in config.kdl",
+            Block,
+            "not set",
+            OnlyYou,
+        ),
         SettingKey::Theme => info(
             "Theme",
             "Color theme, previewed live while browsing",
@@ -2000,6 +2010,7 @@ pub fn placement(key: SettingKey) -> (Category, &'static str) {
         | TerminalInitialRows
         | TerminalOpacity
         | TerminalOpacityMode
+        | TerminalBackgroundImage
         | TerminalBlur
         | TerminalWindowDecorations
         | TerminalTitlebarTheme => (C::ZellijTerminal, "Window"),

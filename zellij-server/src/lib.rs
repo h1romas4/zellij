@@ -2627,6 +2627,29 @@ mod session_state_tests {
     }
 
     #[test]
+    fn a_background_image_runtime_change_survives_an_unrelated_file_change() {
+        let mut session = session_configuration_with_one_client("");
+        let (updated, changed) = session.reconfigure_runtime_config(
+            &1,
+            "terminal {\n background_image \"/tmp/a.jpg\" fit=\"contain\"\n}".to_owned(),
+        );
+        assert!(changed);
+        assert!(updated.unwrap().terminal.background_image.is_some());
+        let next =
+            Config::from_kdl("mouse_mode false", Some(session.saved_config.clone())).unwrap();
+        session.change_saved_config(next);
+        assert_eq!(
+            session
+                .get_client_configuration(&1)
+                .terminal
+                .background_image
+                .unwrap()
+                .path,
+            "/tmp/a.jpg"
+        );
+    }
+
+    #[test]
     fn a_reconfigure_that_writes_to_disk_saves_env_aliases_and_themes() {
         let (_config_dir, path) = config_file_with(FILE_WITH_COMMENTS);
         let mut session_configuration = session_configuration_with_one_client(FILE_WITH_COMMENTS);

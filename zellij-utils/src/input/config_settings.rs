@@ -517,6 +517,9 @@ fn kdl_value_text(value: &KdlValue) -> Option<String> {
 }
 
 fn terminal_node_text(key: SettingKey, node: &KdlNode) -> Option<String> {
+    if key == SettingKey::TerminalBackgroundImage {
+        return Some(node.to_string());
+    }
     let arguments: Vec<&KdlValue> = node
         .entries()
         .iter()

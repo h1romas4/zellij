@@ -29,6 +29,23 @@ fn saved_text_after(file: &str, runtime: impl Fn(&Config) -> Config) -> String {
     text
 }
 
+#[test]
+fn background_image_reconfiguration_saves_all_properties() {
+    let file = "terminal {\n    background_image \"/tmp/a.jpg\" fit=\"cover\" // keep\n}\n";
+    let update = "terminal {\n background_image \"/tmp/a.jpg\" fit=\"contain\" horizontal_align=\"right\" opacity=0.5 brightness=0.7\n}";
+    let text = saved_text_after(file, |config| reconfigure(config, update));
+    assert!(text.contains("// keep"));
+    let expected = reconfigure(&load(file), update);
+    assert_eq!(
+        load(&text).terminal.background_image,
+        expected.terminal.background_image
+    );
+    let cleared = saved_text_after(&text, |config| {
+        reconfigure(config, "terminal {\n background_image \"\"\n}")
+    });
+    assert_eq!(load(&cleared).terminal.background_image.unwrap().path, "");
+}
+
 fn new_tab() -> Vec<Action> {
     load("keybinds { normal { bind \"Alt u\" { NewTab; }; }; }")
         .keybinds_layers

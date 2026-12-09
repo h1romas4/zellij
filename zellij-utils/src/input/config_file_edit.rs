@@ -859,6 +859,45 @@ fn set_setting(document: &mut KdlDocument, key: SettingKey, values: Vec<KdlValue
     }
 }
 
+fn set_background_image(document: &mut KdlDocument, runtime: &Config) {
+    let Some(source) = runtime.terminal.to_kdl().and_then(|terminal| {
+        terminal
+            .children()
+            .and_then(|children| children.get("background_image"))
+            .cloned()
+    }) else {
+        return;
+    };
+    let arguments = source
+        .entries()
+        .iter()
+        .filter(|entry| entry.name().is_none())
+        .map(|entry| entry.value().clone())
+        .collect();
+    set_setting(document, SettingKey::TerminalBackgroundImage, arguments);
+    if let Some((block, _)) = block_at_path(document, &["terminal"], false) {
+        if let Some(node) = block
+            .nodes_mut()
+            .iter_mut()
+            .find(|node| node_name(node) == "background_image")
+        {
+            for name in [
+                "fit",
+                "horizontal_align",
+                "vertical_align",
+                "opacity",
+                "brightness",
+            ] {
+                set_property(
+                    node,
+                    name,
+                    source.get(name).map(|entry| entry.value().clone()),
+                );
+            }
+        }
+    }
+}
+
 fn remove_setting(document: &mut KdlDocument, key: SettingKey) {
     let (parents, name) = setting_node_path(key);
     if let Some((block, _)) = block_at_path(document, parents, false) {
@@ -2328,7 +2367,11 @@ pub fn apply_edits(
     for edit in edits {
         match edit {
             ConfigEdit::SetSetting { key, values } => {
-                set_setting(&mut document, *key, values.clone())
+                if *key == SettingKey::TerminalBackgroundImage {
+                    set_background_image(&mut document, runtime);
+                } else {
+                    set_setting(&mut document, *key, values.clone());
+                }
             },
             ConfigEdit::RemoveSetting(key) => remove_setting(&mut document, *key),
             ConfigEdit::KeybindsAttribute { .. }
