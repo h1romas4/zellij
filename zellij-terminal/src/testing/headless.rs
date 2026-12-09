@@ -1430,6 +1430,82 @@ mod tests {
     }
 
     #[test]
+    fn background_image_is_behind_cells_and_respects_opacity() {
+        use zellij_utils::input::terminal::{
+            BackgroundImage, BackgroundImageFit, BackgroundImageHorizontalAlign,
+            BackgroundImageVerticalAlign, OpacityMode,
+        };
+        let Some(mut gpu) = Headless::exclusive() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("background.png");
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([100, 200, 40, 255]))
+            .save(&path)
+            .unwrap();
+        let mut options = BackgroundImage {
+            path: path.to_str().unwrap().to_owned(),
+            fit: BackgroundImageFit::Cover,
+            horizontal_align: BackgroundImageHorizontalAlign::Center,
+            vertical_align: BackgroundImageVerticalAlign::Middle,
+            opacity: 0.5,
+            brightness: 0.5,
+        };
+        assert!(gpu.get().renderer.set_background(Some(&options)));
+        let state = see_through_state();
+        let mut cache = GlyphCache::new(FontStack::embedded(DEFAULT_FONT_SIZE).unwrap());
+        let mut retained = crate::render::retained::RetainedScene::new();
+        retained.set_background_image(true);
+        retained.set_transparency(see_through(0.8, OpacityMode::Background));
+        retained.refresh(
+            SceneInputs {
+                state: &state,
+                phase: scene::BlinkPhase::On,
+                paints: &see_through_paints(),
+                cursor: scene::CursorOptions::default(),
+                hovered_link: None,
+                preedit: None,
+            },
+            &mut cache,
+        );
+        let metrics = cache.metrics();
+        let rendered = gpu
+            .get()
+            .render_retained(&retained, cache.atlases())
+            .unwrap();
+        let at = probes(metrics);
+        assert_near(
+            rendered.pixel(at.default_background.0, at.default_background.1),
+            [60, 100, 88, 204],
+            "image mixed with the background and window opacity",
+        );
+        let [r, g, b] = color::ANSI_16[1];
+        assert_eq!(
+            rendered.pixel(at.explicit_background.0, at.explicit_background.1),
+            [r, g, b, 255]
+        );
+        let [r, g, b] = color::DEFAULT_FOREGROUND;
+        assert_eq!(rendered.pixel(at.glyph.0, at.glyph.1), [r, g, b, 255]);
+        assert_eq!(rendered.pixel(at.image.0, at.image.1), [10, 200, 30, 255]);
+
+        if let Some(path) = std::env::var_os("ZELLIJ_TEST_BACKGROUND_IMAGE") {
+            options.path = path.into_string().expect("test image path must be UTF-8");
+            options.opacity = 1.0;
+            options.brightness = 1.0;
+            assert!(gpu.get().renderer.set_background(Some(&options)));
+            let wallpaper = gpu
+                .get()
+                .render_retained(&retained, cache.atlases())
+                .unwrap();
+            assert_ne!(
+                wallpaper.pixel(at.default_background.0, at.default_background.1),
+                rendered.pixel(at.default_background.0, at.default_background.1)
+            );
+        }
+        assert!(!gpu.get().renderer.set_background(None));
+    }
+
+    #[test]
     fn a_see_through_background_lets_only_the_default_background_through() {
         let Some(mut gpu) = Headless::exclusive() else {
             return;

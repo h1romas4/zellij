@@ -10,6 +10,7 @@ pub(crate) fn panel_layout(view: &str) -> String {
 
 pub(crate) fn panel_look(options: &mut Options) {
     options.transparency = crate::render::scene::Transparency::OPAQUE;
+    options.background_image = None;
     options.blur = false;
     options.padding = config::options::Padding {
         top: PANEL_GRIP_TOP,

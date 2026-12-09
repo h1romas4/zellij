@@ -1,7 +1,7 @@
 use zellij_utils::data::{BareKey, HostTerminalThemeMode, KeyWithModifier, PaletteColor, Styling};
 use zellij_utils::input::terminal::{
-    BellMode, CursorStyle, OptionAsAlt, PaddingColor, StartupMode, TerminalConfig, TerminalTheme,
-    TitlebarTheme,
+    BackgroundImage, BellMode, CursorStyle, OptionAsAlt, PaddingColor, StartupMode, TerminalConfig,
+    TerminalTheme, TitlebarTheme,
 };
 use zellij_utils::input::theme::Theme;
 
@@ -17,6 +17,7 @@ use crate::text::font::{
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Options {
+    pub background_image: Option<BackgroundImage>,
     pub font: FontOptions,
     pub paste_keys: Vec<KeyWithModifier>,
     pub zoom_in_keys: Vec<KeyWithModifier>,
@@ -99,6 +100,10 @@ fn named_family(family: &Option<String>) -> Option<String> {
 pub fn resolve(settings: &Settings, mode: Option<HostTerminalThemeMode>) -> Options {
     let section = &settings.section;
     Options {
+        background_image: section
+            .background_image
+            .clone()
+            .filter(|image| !image.path.is_empty()),
         font: FontOptions {
             family: named_family(&section.font),
             bold_family: named_family(&section.font_bold),
@@ -332,6 +337,7 @@ fn srgb(color: PaletteColor, paints: &Paints) -> Srgb {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Change {
+    pub background_image: bool,
     pub fonts: bool,
     pub paints: bool,
     pub cursor_shape: bool,
@@ -361,6 +367,7 @@ pub struct Change {
 impl Change {
     pub fn between(current: &Options, next: &Options) -> Self {
         Self {
+            background_image: current.background_image != next.background_image,
             fonts: current.font != next.font,
             paints: current.paints != next.paints,
             cursor_shape: current.cursor_shape != next.cursor_shape,
@@ -397,7 +404,8 @@ impl Change {
     }
 
     pub fn is_anything(&self) -> bool {
-        self.fonts
+        self.background_image
+            || self.fonts
             || self.paints
             || self.cursor_shape
             || self.cursor_blink
@@ -424,7 +432,8 @@ impl Change {
     }
 
     pub fn needs_redraw(&self) -> bool {
-        self.paints
+        self.background_image
+            || self.paints
             || self.cursor_shape
             || self.cursor_blink
             || self.transparency

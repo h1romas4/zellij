@@ -17,6 +17,14 @@ pub fn load(path: &str) -> Result<Image> {
     if !path.is_absolute() {
         bail!("background image path must be absolute: {}", path.display());
     }
+    let metadata = std::fs::metadata(path)
+        .with_context(|| format!("failed to inspect background image {}", path.display()))?;
+    if !metadata.is_file() || metadata.len() > MAX_IMAGE_BYTES {
+        bail!(
+            "background image must be a regular file no larger than {} bytes",
+            MAX_IMAGE_BYTES
+        );
+    }
     let mut reader = ImageReader::open(path)
         .with_context(|| format!("failed to open background image {}", path.display()))?
         .with_guessed_format()

@@ -24,6 +24,7 @@ pub struct RetainedScene {
     height: u32,
     clear: Srgb,
     transparency: Transparency,
+    background_image: bool,
     contrast: Contrast,
     rows: Vec<RowScene>,
     dirty: Vec<bool>,
@@ -56,6 +57,7 @@ impl RetainedScene {
             height: 0,
             clear: [0, 0, 0],
             transparency: Transparency::OPAQUE,
+            background_image: false,
             contrast: Contrast::new(1.0),
             rows: Vec::new(),
             dirty: Vec::new(),
@@ -92,6 +94,17 @@ impl RetainedScene {
             self.transparency = transparency;
             self.everything = true;
         }
+    }
+
+    pub fn set_background_image(&mut self, present: bool) {
+        if self.background_image != present {
+            self.background_image = present;
+            self.everything = true;
+        }
+    }
+
+    pub fn has_background_image(&self) -> bool {
+        self.background_image
     }
 
     pub fn set_contrast(&mut self, minimum: f32) {
@@ -210,6 +223,7 @@ impl RetainedScene {
         let state = inputs.state;
         let context = RowContext::new(inputs, cache)
             .with_transparency(self.transparency)
+            .with_background_image(self.background_image)
             .with_contrast(&self.contrast)
             .with_held_out(&self.held)
             .with_selection(self.selection.as_ref());

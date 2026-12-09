@@ -368,6 +368,24 @@ fn a_see_through_background_draws_only_the_backgrounds_a_program_chose() {
 }
 
 #[test]
+fn background_image_preserves_explicit_default_color_and_rebuilds_on_removal() {
+    use zellij_utils::structured_render::WireColor;
+    let mut cache = cache();
+    let state = Painter::state(2, 8, |painter| {
+        painter.styled(0, 0, " ", |cell| cell.bg = WireColor::Rgb(0, 0, 0).pack());
+    });
+    let mut retained = RetainedScene::new();
+    refreshed(&mut retained, &state, &mut cache);
+    assert_eq!(rects_in_row(&retained, 0), 0);
+    retained.set_background_image(true);
+    refreshed(&mut retained, &state, &mut cache);
+    assert_eq!(rects_in_row(&retained, 0), 1);
+    retained.set_background_image(false);
+    refreshed(&mut retained, &state, &mut cache);
+    assert_eq!(rects_in_row(&retained, 0), 0);
+}
+
+#[test]
 fn hidden_text_on_a_see_through_background_leaves_no_ink() {
     use zellij_utils::structured_render::{
         WireColor, ATTR_HIDDEN, UNDERLINE_SHIFT, UNDERLINE_STRAIGHT,

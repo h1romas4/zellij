@@ -87,6 +87,20 @@ impl App {
         if self.surfaces.is_none() {
             return;
         }
+        let surfaces = self.surfaces.as_mut().expect("surfaces checked above");
+        if !surfaces.context.is_current() {
+            if let Err(e) = surfaces.context.make_current(&surfaces.surface) {
+                report!(
+                    "the window's drawing context could not be made current: {}",
+                    e
+                );
+                return;
+            }
+        }
+        let background = surfaces
+            .renderer
+            .set_background(self.options.background_image.as_ref());
+        self.retained.set_background_image(background);
         let now = Instant::now();
         self.retained
             .set_held_out(self.scroll.held_out(&self.state));
@@ -107,7 +121,7 @@ impl App {
                     self.metrics.height * grid.rows as u32,
                 );
                 let (left, top) = (self.origin.0.max(0) as u32, self.origin.1.max(0) as u32);
-                scene::padding_rects(
+                scene::padding_rects_with_background(
                     &self.state,
                     &self.options.paints,
                     self.metrics,
@@ -118,6 +132,7 @@ impl App {
                         right: target.0.saturating_sub(left + grid_width),
                         bottom: target.1.saturating_sub(top + grid_height),
                     },
+                    self.retained.has_background_image(),
                 )
             },
         };
@@ -191,6 +206,7 @@ impl App {
             },
             &mut self.cache,
             self.retained.transparency(),
+            self.retained.has_background_image(),
             self.retained.contrast(),
             self.retained.all_images(),
             now,

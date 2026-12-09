@@ -21,6 +21,17 @@ pub fn padding_rects(
     transparency: Transparency,
     margins: Margins,
 ) -> Vec<Rect> {
+    padding_rects_with_background(state, paints, metrics, transparency, margins, false)
+}
+
+pub fn padding_rects_with_background(
+    state: &TerminalState,
+    paints: &Paints,
+    metrics: CellMetrics,
+    transparency: Transparency,
+    margins: Margins,
+    background_image: bool,
+) -> Vec<Rect> {
     let size = state.size();
     let mut rects: Vec<Rect> = Vec::new();
     if size.rows == 0 || size.cols == 0 {
@@ -31,7 +42,7 @@ pub fn padding_rects(
         let paint = paint_of(cell, state.occupancy(row, col), paints, None);
         let explicit =
             cell.has(ATTR_REVERSE) || !matches!(WireColor::unpack(cell.bg), WireColor::Default);
-        let fills = if transparency.see_through_background() {
+        let fills = if transparency.see_through_background() || background_image {
             explicit
         } else {
             paint.background != paints.background

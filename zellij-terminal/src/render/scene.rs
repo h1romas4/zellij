@@ -31,7 +31,7 @@ use runs::{next_run, push_run, run_key, ShapedRun};
 use units::{mark_units, push_unit, unit_extent, UnitCols};
 
 pub use images::{image_area, images_of, resident_images};
-pub use margins::{padding_rects, Margins};
+pub use margins::{padding_rects, padding_rects_with_background, Margins};
 
 const OPAQUE: Srgb = [255, 255, 255];
 const WHOLE_GRID: usize = usize::MAX;
@@ -538,6 +538,11 @@ impl<'a> RowContext<'a> {
 
     pub fn with_transparency(mut self, transparency: Transparency) -> Self {
         self.transparent_background = transparency.see_through_background();
+        self
+    }
+
+    pub fn with_background_image(mut self, present: bool) -> Self {
+        self.transparent_background |= present;
         self
     }
 

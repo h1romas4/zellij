@@ -326,6 +326,7 @@ impl ScrollAnimations {
         inputs: SceneInputs<'_>,
         cache: &mut GlyphCache,
         transparency: Transparency,
+        background_image: bool,
         contrast: &Contrast,
         images: &[ImageQuad],
         now: Instant,
@@ -358,6 +359,7 @@ impl ScrollAnimations {
             let content = animation.content;
             let live = RowContext::new(inputs, cache)
                 .with_transparency(transparency)
+                .with_background_image(background_image)
                 .with_contrast(contrast)
                 .with_only(&held);
             for row in content.y..(content.y + content.rows).min(rows) {
@@ -391,6 +393,7 @@ impl ScrollAnimations {
                 cache,
             )
             .with_transparency(transparency)
+            .with_background_image(background_image)
             .with_contrast(contrast);
             for (index, position) in strip.positions.iter().enumerate() {
                 scene::build_row(&context, cache, index, scratch, row_scene);
@@ -658,6 +661,7 @@ pub(crate) mod sample {
             },
             cache,
             Transparency::OPAQUE,
+            false,
             &contrast,
             retained.all_images(),
             start + DURATION / 4,
@@ -880,6 +884,7 @@ mod tests {
             },
             cache,
             Transparency::OPAQUE,
+            false,
             &contrast,
             &[],
             at,

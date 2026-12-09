@@ -7,8 +7,10 @@ use crate::render::atlas::Atlases;
 use crate::render::graphics::ShaderDialect;
 use crate::render::retained::RetainedScene;
 use crate::render::scene::{ImageKey, ImageQuad};
+use zellij_utils::input::terminal::BackgroundImage;
 
 mod atlas_upload;
+mod background;
 mod images;
 pub(crate) mod programs;
 mod rows;
@@ -17,8 +19,9 @@ mod vertices;
 use atlas_upload::{atlas_texture, upload_atlas, AtlasTexture};
 use images::{ImageBatch, ImageTexture};
 use programs::{
-    attribute, draw_pass, link, premultiplied_blending, solid_pass, textured_pass, COLOR_FRAGMENT,
-    GLYPH_FRAGMENT, GLYPH_VERTEX, SOLID_FRAGMENT, SOLID_VERTEX,
+    attribute, draw_pass, link, premultiplied_blending, solid_pass, textured_pass,
+    BACKGROUND_FRAGMENT, COLOR_FRAGMENT, GLYPH_FRAGMENT, GLYPH_VERTEX, SOLID_FRAGMENT,
+    SOLID_VERTEX,
 };
 use rows::{draw_rows, sync_rows, RowChanges, RowVertices};
 use vertices::{
@@ -57,6 +60,12 @@ pub struct Renderer {
     layer_glyph: Pass,
     layer_color: Pass,
     layer_image: Pass,
+    background_pass: Pass,
+    background_opacity: Option<glow::UniformLocation>,
+    background_window_alpha: Option<glow::UniformLocation>,
+    background_color: Option<glow::UniformLocation>,
+    background_config: Option<BackgroundImage>,
+    background_texture: Option<(glow::Texture, u32, u32)>,
     layer_vertices: Vec<f32>,
     mask_atlas: AtlasTexture,
     color_atlas: AtlasTexture,
@@ -79,6 +88,7 @@ impl Renderer {
             let solid_program = link(&gl, dialect, SOLID_VERTEX, SOLID_FRAGMENT)?;
             let glyph_program = link(&gl, dialect, GLYPH_VERTEX, GLYPH_FRAGMENT)?;
             let color_program = link(&gl, dialect, GLYPH_VERTEX, COLOR_FRAGMENT)?;
+            let background_program = link(&gl, dialect, GLYPH_VERTEX, BACKGROUND_FRAGMENT)?;
 
             let solid = Pass {
                 viewport: gl.get_uniform_location(solid_program, "u_viewport"),
@@ -147,6 +157,11 @@ impl Renderer {
             let layer_glyph = textured_pass(&gl, glyph_program)?;
             let layer_color = textured_pass(&gl, color_program)?;
             let layer_image = textured_pass(&gl, color_program)?;
+            let background_pass = textured_pass(&gl, background_program)?;
+            let background_opacity = gl.get_uniform_location(background_program, "u_opacity");
+            let background_window_alpha =
+                gl.get_uniform_location(background_program, "u_window_alpha");
+            let background_color = gl.get_uniform_location(background_program, "u_background");
 
             let mask_atlas = atlas_texture(&gl, glow::RED, glow::R8 as i32)?;
             let color_atlas = atlas_texture(&gl, glow::RGBA, glow::RGBA8 as i32)?;
@@ -168,6 +183,12 @@ impl Renderer {
                 layer_glyph,
                 layer_color,
                 layer_image,
+                background_pass,
+                background_opacity,
+                background_window_alpha,
+                background_color,
+                background_config: None,
+                background_texture: None,
                 layer_vertices: Vec::new(),
                 mask_atlas,
                 color_atlas,
@@ -242,6 +263,7 @@ impl Renderer {
         let viewport = (target.0 as f32, target.1 as f32);
         let origin = (frame.origin.0 as f32, frame.origin.1 as f32);
         unsafe {
+            self.draw_background(target, scene.clear(), transparency.clear_alpha());
             if !frame.margins.is_empty() {
                 let mut margins = Vec::with_capacity(
                     frame.margins.len() * VERTICES_PER_QUAD * SOLID_STRIDE as usize / 4,
@@ -256,6 +278,7 @@ impl Renderer {
                     origin,
                 );
             }
+
             draw_rows(&self.gl, &self.solid, &self.solid_rows, viewport, origin);
             if let Some(layer) = layer {
                 self.layer_vertices.clear();
