@@ -111,6 +111,7 @@ pub(crate) fn as_panel(
     app.appearance.look = WindowLook::Popup { position };
     app.appearance.border = border;
     app.options.transparency = Transparency::OPAQUE;
+    app.options.background_image = None;
     app.options.blur = false;
     app
 }

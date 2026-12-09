@@ -65,6 +65,21 @@ void main() {
 }
 "#;
 
+pub(crate) const BACKGROUND_FRAGMENT: &str = r#"uniform sampler2D u_atlas;
+uniform float u_opacity;
+uniform float u_window_alpha;
+uniform vec3 u_background;
+in vec2 v_texcoord;
+in vec3 v_color;
+out vec4 o_color;
+void main() {
+    vec4 texel = texture(u_atlas, v_texcoord);
+    float alpha = texel.a * u_opacity;
+    vec3 color = mix(u_background, texel.rgb * v_color, alpha);
+    o_color = vec4(color * u_window_alpha, u_window_alpha);
+}
+"#;
+
 pub(super) unsafe fn premultiplied_blending(gl: &glow::Context) {
     gl.blend_func_separate(
         glow::ONE,
