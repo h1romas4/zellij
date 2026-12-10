@@ -33,6 +33,8 @@ fn background_switcher_alias_and_shortcut_target_the_loaded_plugin() {
         keybinds {
             normal {
                 bind "Ctrl Shift w" { MessagePlugin "background-switcher"; }
+                bind "Ctrl Shift r" { MessagePlugin "background-switcher" { name "clear"; }; }
+                bind "Ctrl Shift e" { MessagePlugin "background-switcher" { name "settings"; }; }
             }
         }
         "#,
@@ -48,30 +50,38 @@ fn background_switcher_alias_and_shortcut_target_the_loaded_plugin() {
             .map(String::as_str),
         Some("/wallpapers")
     );
-    let actions = config
-        .keybinds
-        .get_actions_for_key_in_mode(&InputMode::Normal, &key("Ctrl Shift w"))
-        .unwrap();
-    let Action::KeybindPipe {
-        plugin: Some(plugin),
-        configuration,
-        cwd,
-        ..
-    } = &actions[0]
-    else {
-        panic!("shortcut is not a plugin message");
-    };
-    let target =
-        RunPluginOrAlias::from_url(plugin, configuration, Some(&config.plugins), cwd.clone())
-            .unwrap()
-            .get_run_plugin()
+    for (shortcut, expected_name) in [
+        ("Ctrl Shift w", "background-switcher"),
+        ("Ctrl Shift r", "clear"),
+        ("Ctrl Shift e", "settings"),
+    ] {
+        let actions = config
+            .keybinds
+            .get_actions_for_key_in_mode(&InputMode::Normal, &key(shortcut))
             .unwrap();
-    assert_eq!(loaded.location, target.location);
-    assert_eq!(loaded.configuration, target.configuration);
-    assert!(config
-        .keybinds
-        .get_actions_for_key_in_mode(&InputMode::Locked, &key("Ctrl Shift w"))
-        .is_none());
+        let Action::KeybindPipe {
+            name,
+            plugin: Some(plugin),
+            configuration,
+            cwd,
+            ..
+        } = &actions[0]
+        else {
+            panic!("shortcut is not a plugin message");
+        };
+        assert_eq!(name.as_deref(), Some(expected_name));
+        let target =
+            RunPluginOrAlias::from_url(plugin, configuration, Some(&config.plugins), cwd.clone())
+                .unwrap()
+                .get_run_plugin()
+                .unwrap();
+        assert_eq!(loaded.location, target.location);
+        assert_eq!(loaded.configuration, target.configuration);
+        assert!(config
+            .keybinds
+            .get_actions_for_key_in_mode(&InputMode::Locked, &key(shortcut))
+            .is_none());
+    }
 }
 
 #[test]

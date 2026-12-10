@@ -2654,11 +2654,15 @@ impl TryFrom<(&KdlNode, &Options)> for Action {
                 let title = command_metadata
                     .and_then(|c_m| kdl_child_string_value_for_entry(c_m, "title"))
                     .map(|t| t.to_owned());
-                let configuration = KdlLayoutParser::parse_plugin_user_configuration(&kdl_action)?;
-                let configuration = if configuration.inner().is_empty() {
+                let mut configuration =
+                    KdlLayoutParser::parse_plugin_user_configuration(&kdl_action)?
+                        .inner()
+                        .clone();
+                configuration.remove("name");
+                let configuration = if configuration.is_empty() {
                     None
                 } else {
-                    Some(configuration.inner().clone())
+                    Some(configuration)
                 };
                 let cwd = kdl_get_string_property_or_child_value!(kdl_action, "cwd")
                     .map(|s| PathBuf::from(s));
