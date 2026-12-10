@@ -21,6 +21,8 @@ load_plugins {
 keybinds {
     normal {
         bind "Ctrl Shift w" { MessagePlugin "background-switcher"; }
+        bind "Ctrl Shift r" { MessagePlugin "background-switcher" { name "clear"; }; }
+        bind "Ctrl Shift e" { MessagePlugin "background-switcher" { name "settings"; }; }
     }
 }
 terminal {
@@ -30,7 +32,11 @@ terminal {
 
 Restart the session after changing the plugin configuration. The shortcut only
 works in normal mode. Errors such as an inaccessible or empty directory are
-written to the Zellij log. This plugin requires a local Zellij terminal; a
+written to the Zellij log. Ctrl+Shift+R removes the image without resetting its
+appearance settings. Ctrl+Shift+E opens a dialog to adjust opacity, brightness,
+fit and alignment. The values apply to the current session only and are not
+saved to the configuration file; Cancel leaves them unchanged. Image selection
+and removal are also temporary. This plugin requires a local Zellij terminal; a
 remote terminal connected through the web server uses its local configuration.
 When multiple clients are attached to the same session, `MessagePlugin` sends
 the shortcut to every matching client instance, so their backgrounds may all
