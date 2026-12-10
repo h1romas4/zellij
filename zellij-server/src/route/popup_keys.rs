@@ -477,6 +477,27 @@ mod tests {
     }
 
     #[test]
+    fn modal_popup_receives_form_keys_in_normal_mode_with_locked_default() {
+        for key in [key('5'), KeyWithModifier::new(BareKey::Tab)] {
+            let dispatch = |capture_all_keys| {
+                key_dispatch(
+                    &keybinds(),
+                    &InputMode::Normal,
+                    InputMode::Locked,
+                    &key,
+                    vec![],
+                    false,
+                    false,
+                    true,
+                    capture_all_keys,
+                )
+            };
+            assert_eq!(dispatch(false), vec![PopupKeyAction::Route(Action::NoOp)]);
+            assert_eq!(dispatch(true), vec![to_popup(key)]);
+        }
+    }
+
+    #[test]
     fn key_passthrough_sends_bound_keys_to_the_popup() {
         let actions = key_dispatch(
             &keybinds(),
