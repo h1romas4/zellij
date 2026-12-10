@@ -34,6 +34,7 @@ fn background_switcher_loads_hidden_and_reconfigures_without_saving() {
     use std::time::Duration;
     use zellij_utils::data::{ConfigSettingState, ConfigSnapshot, PluginTag, SettingKey};
     use zellij_utils::input::config::Config;
+    use zellij_utils::prompt::{PromptResult, PromptValue};
 
     let images = tempdir().unwrap();
     let first = images.path().join("first.jpg");
@@ -67,7 +68,23 @@ fn background_switcher_loads_hidden_and_reconfigures_without_saving() {
         }
     };
     assert!(suppressed);
-    let receive_switch = |current: &str| {
+    let reply_with_background =
+        |current: &str, response_channel: crossbeam::channel::Sender<ConfigSnapshot>| {
+            response_channel
+                .send(ConfigSnapshot {
+                    settings: vec![ConfigSettingState {
+                        key: SettingKey::TerminalBackgroundImage,
+                        saved_value: None,
+                        current_value: Some(format!(
+                            "background_image \"{current}\" fit=\"contain\" opacity=0.5"
+                        )),
+                        set_in_file: true,
+                    }],
+                    ..Default::default()
+                })
+                .unwrap();
+        };
+    let receive_image = |current: &str| {
         let config = loop {
             let (instruction, _) =
                 server
@@ -84,19 +101,7 @@ fn background_switcher_loads_hidden_and_reconfigures_without_saving() {
                     response_channel,
                 } => {
                     assert_eq!(client_id, 1);
-                    response_channel
-                        .send(ConfigSnapshot {
-                            settings: vec![ConfigSettingState {
-                                key: SettingKey::TerminalBackgroundImage,
-                                saved_value: None,
-                                current_value: Some(format!(
-                                    "background_image \"{current}\" fit=\"contain\" opacity=0.5"
-                                )),
-                                set_in_file: true,
-                            }],
-                            ..Default::default()
-                        })
-                        .unwrap();
+                    reply_with_background(current, response_channel);
                 },
                 ServerInstruction::Reconfigure {
                     client_id,
@@ -111,7 +116,10 @@ fn background_switcher_loads_hidden_and_reconfigures_without_saving() {
             }
         };
         let parsed = Config::from_kdl(&config, None).unwrap();
-        let image = parsed.terminal.background_image.unwrap();
+        parsed.terminal.background_image.unwrap()
+    };
+    let receive_switch = |current: &str| {
+        let image = receive_image(current);
         assert_eq!(image.opacity, 0.5);
         assert_eq!(
             image.fit,
@@ -121,29 +129,112 @@ fn background_switcher_loads_hidden_and_reconfigures_without_saving() {
     };
     let initial = receive_switch("");
     assert!(initial == first.to_str().unwrap() || initial == second.to_str().unwrap());
-    sender
-        .send(PluginInstruction::KeybindPipe {
-            name: "background-switcher".to_owned(),
-            payload: None,
-            plugin: Some("zellij:background-switcher".to_owned()),
-            args: None,
-            configuration: Some(configuration),
-            floating: Some(false),
-            pane_id_to_replace: None,
-            pane_title: None,
-            cwd: None,
-            skip_cache: false,
-            cli_client_id: 1,
-            plugin_and_client_id: None,
-            notification_end: None,
-        })
-        .unwrap();
+    let send_pipe = |name: &str| {
+        sender
+            .send(PluginInstruction::KeybindPipe {
+                name: name.to_owned(),
+                payload: None,
+                plugin: Some("zellij:background-switcher".to_owned()),
+                args: None,
+                configuration: Some(configuration.clone()),
+                floating: Some(false),
+                pane_id_to_replace: None,
+                pane_title: None,
+                cwd: None,
+                skip_cache: false,
+                cli_client_id: 1,
+                plugin_and_client_id: None,
+                notification_end: None,
+            })
+            .unwrap();
+    };
+    send_pipe("background-switcher");
     let next = receive_switch(&initial);
     if initial == first.to_str().unwrap() {
         assert_eq!(next, second.to_str().unwrap());
     } else {
         assert_eq!(next, first.to_str().unwrap());
     }
+    send_pipe("clear");
+    assert_eq!(receive_switch(&next), "");
+
+    let open_settings = || {
+        send_pipe("settings");
+        let (instruction, _) = server.recv_timeout(Duration::from_secs(30)).unwrap();
+        let ServerInstruction::ReadConfig {
+            response_channel, ..
+        } = instruction
+        else {
+            panic!("unexpected instruction while opening settings: {instruction:?}");
+        };
+        reply_with_background("", response_channel);
+        loop {
+            let (instruction, _) = screen.recv_timeout(Duration::from_secs(30)).unwrap();
+            if let ScreenInstruction::OpenPromptPopup { caller, .. } = instruction {
+                break caller;
+            }
+        }
+    };
+    let values = BTreeMap::from([
+        ("opacity".to_owned(), PromptValue::Text("0.25".to_owned())),
+        ("brightness".to_owned(), PromptValue::Text("0.7".to_owned())),
+        ("fit".to_owned(), PromptValue::Choice("cover".to_owned())),
+        (
+            "horizontal".to_owned(),
+            PromptValue::Choice("left".to_owned()),
+        ),
+        (
+            "vertical".to_owned(),
+            PromptValue::Choice("bottom".to_owned()),
+        ),
+    ]);
+    let cancelled = open_settings();
+    assert_eq!(cancelled.plugin_id, plugin_id);
+    sender
+        .send(PluginInstruction::Update(vec![
+            (
+                Some(plugin_id),
+                Some(1),
+                Event::PromptResult(
+                    cancelled.request_id + 1,
+                    PromptResult::Answered(PromptValue::Form(values.clone())),
+                ),
+            ),
+            (
+                Some(plugin_id),
+                Some(1),
+                Event::PromptResult(cancelled.request_id, PromptResult::Cancelled),
+            ),
+        ]))
+        .unwrap();
+    let caller = open_settings();
+    assert_ne!(caller.request_id, cancelled.request_id);
+    sender
+        .send(PluginInstruction::Update(vec![(
+            Some(plugin_id),
+            Some(1),
+            Event::PromptResult(
+                caller.request_id,
+                PromptResult::Answered(PromptValue::Form(values)),
+            ),
+        )]))
+        .unwrap();
+    let image = receive_image(&next);
+    assert_eq!(image.path, next);
+    assert_eq!(image.opacity, 0.25);
+    assert_eq!(image.brightness, 0.7);
+    assert_eq!(
+        image.fit,
+        zellij_utils::input::terminal::BackgroundImageFit::Cover
+    );
+    assert_eq!(
+        image.horizontal_align,
+        zellij_utils::input::terminal::BackgroundImageHorizontalAlign::Left
+    );
+    assert_eq!(
+        image.vertical_align,
+        zellij_utils::input::terminal::BackgroundImageVerticalAlign::Bottom
+    );
     assert!(!screen.try_iter().any(|(instruction, _)| matches!(
         instruction,
         ScreenInstruction::AddPlugin(_, _, _, _, _, _, id, _, _, false, ..) if id != plugin_id

@@ -10,6 +10,7 @@ struct State {
     ready: bool,
     failed: bool,
     pending: usize,
+    settings_prompt: Option<u64>,
 }
 
 register_plugin!(State);
@@ -19,6 +20,7 @@ impl ZellijPlugin for State {
         subscribe(&[
             EventType::HostFolderChanged,
             EventType::FailedToChangeHostFolder,
+            EventType::PromptResult,
         ]);
         let Some(directory) = configuration.get("directory") else {
             self.failed = true;
@@ -53,23 +55,46 @@ impl ZellijPlugin for State {
                     error.unwrap_or_else(|| "unknown error".to_owned())
                 );
             },
+            Event::PromptResult(id, result) if self.settings_prompt == Some(id) => {
+                self.settings_prompt = None;
+                match result {
+                    PromptResult::Answered(PromptValue::Form(values)) => {
+                        if let Err(error) = self.apply_settings(&values) {
+                            self.report_error(&error);
+                        }
+                    },
+                    PromptResult::Cancelled => {},
+                    PromptResult::Error(error) => self.report_error(&error),
+                    other => self.report_error(&format!("unexpected dialog result: {other:?}")),
+                }
+            },
             _ => {},
         }
         false
     }
 
     fn pipe(&mut self, message: PipeMessage) -> bool {
-        if matches!(
-            message.name.as_str(),
-            "background-switcher" | "zellij:background-switcher" | "next"
-        ) {
-            if self.ready {
-                self.switch();
-            } else if self.failed {
-                eprintln!("background-switcher: directory is unavailable");
-            } else {
-                self.pending += 1;
-            }
+        match message.name.as_str() {
+            "background-switcher" | "zellij:background-switcher" | "next" => {
+                if self.ready {
+                    self.switch();
+                } else if self.failed {
+                    self.report_error("directory is unavailable");
+                } else {
+                    self.pending += 1;
+                }
+            },
+            "clear" => {
+                self.pending = 0;
+                if let Err(error) = self.clear() {
+                    self.report_error(&error);
+                }
+            },
+            "settings" if self.settings_prompt.is_none() => match current_background() {
+                Ok(image) => self.settings_prompt = Some(prompt(settings_dialog(&image))),
+                Err(error) => self.report_error(&error),
+            },
+            _ => {},
         }
         false
     }
@@ -78,16 +103,12 @@ impl ZellijPlugin for State {
 impl State {
     fn switch(&mut self) {
         if let Err(error) = self.try_switch() {
-            eprintln!("background-switcher: {error}");
+            self.report_error(&error);
         }
     }
 
     fn try_switch(&mut self) -> Result<(), String> {
-        let snapshot = read_config();
-        let setting = snapshot
-            .setting(SettingKey::TerminalBackgroundImage)
-            .ok_or("could not read the current background configuration")?;
-        let mut image = background_from_setting(setting.current_value.as_deref())?;
+        let mut image = current_background()?;
         let candidates = image_files(Path::new("/host"), &self.directory)?;
         let current = (!image.path.is_empty()).then(|| Path::new(&image.path));
         let selected = choose_image(&candidates, current)?;
@@ -98,6 +119,113 @@ impl State {
         set_terminal_background_image(Some(image), false);
         Ok(())
     }
+
+    fn clear(&self) -> Result<(), String> {
+        let mut image = current_background()?;
+        image.path.clear();
+        set_terminal_background_image(Some(image), false);
+        Ok(())
+    }
+
+    fn apply_settings(&self, values: &BTreeMap<String, PromptValue>) -> Result<(), String> {
+        let mut image = current_background()?;
+        apply_form(&mut image, values)?;
+        set_terminal_background_image(Some(image), false);
+        Ok(())
+    }
+
+    fn report_error(&self, error: &str) {
+        eprintln!("background-switcher: {error}");
+        prompt(PromptRequest::info("Background image", error).placement(PromptPlacement::Center));
+    }
+}
+
+fn current_background() -> Result<BackgroundImage, String> {
+    let snapshot = read_config();
+    let setting = snapshot
+        .setting(SettingKey::TerminalBackgroundImage)
+        .ok_or("could not read the current background configuration")?;
+    background_from_setting(setting.current_value.as_deref())
+}
+
+fn settings_dialog(image: &BackgroundImage) -> PromptRequest {
+    let fit = match image.fit {
+        BackgroundImageFit::Cover => "cover",
+        BackgroundImageFit::Contain => "contain",
+    };
+    let horizontal = match image.horizontal_align {
+        BackgroundImageHorizontalAlign::Left => "left",
+        BackgroundImageHorizontalAlign::Center => "center",
+        BackgroundImageHorizontalAlign::Right => "right",
+    };
+    let vertical = match image.vertical_align {
+        BackgroundImageVerticalAlign::Top => "top",
+        BackgroundImageVerticalAlign::Middle => "middle",
+        BackgroundImageVerticalAlign::Bottom => "bottom",
+    };
+    let decimal = |id, label, value: f32| {
+        FormField::input(id, label)
+            .required()
+            .validate(r"^(0(\.[0-9]+)?|1(\.0+)?)$")
+            .default_value(value.to_string())
+    };
+    PromptRequest::form(vec![
+        decimal("opacity", "Opacity (0-1)", image.opacity),
+        decimal("brightness", "Brightness (0-1)", image.brightness),
+        FormField::select("fit", "Fit", ["cover", "contain"]).default_value(fit),
+        FormField::select("horizontal", "Horizontal", ["left", "center", "right"])
+            .default_value(horizontal),
+        FormField::select("vertical", "Vertical", ["top", "middle", "bottom"])
+            .default_value(vertical),
+    ])
+    .title("Background image")
+    .message("Changes apply to this session only.")
+    .buttons("Apply", "Cancel")
+    .placement(PromptPlacement::Center)
+}
+
+fn apply_form(
+    image: &mut BackgroundImage,
+    values: &BTreeMap<String, PromptValue>,
+) -> Result<(), String> {
+    let decimal = |key| match values.get(key) {
+        Some(PromptValue::Text(value)) => value
+            .parse::<f64>()
+            .ok()
+            .filter(|value| value.is_finite() && (0.0..=1.0).contains(value))
+            .map(|value| value as f32)
+            .ok_or_else(|| format!("{key} must be between 0 and 1")),
+        _ => Err(format!("missing {key}")),
+    };
+    let choice = |key| match values.get(key) {
+        Some(PromptValue::Choice(value)) => Ok(value.as_str()),
+        _ => Err(format!("missing {key}")),
+    };
+    let opacity = decimal("opacity")?;
+    let brightness = decimal("brightness")?;
+    let fit = match choice("fit")? {
+        "cover" => BackgroundImageFit::Cover,
+        "contain" => BackgroundImageFit::Contain,
+        _ => return Err("invalid fit".to_owned()),
+    };
+    let horizontal_align = match choice("horizontal")? {
+        "left" => BackgroundImageHorizontalAlign::Left,
+        "center" => BackgroundImageHorizontalAlign::Center,
+        "right" => BackgroundImageHorizontalAlign::Right,
+        _ => return Err("invalid horizontal alignment".to_owned()),
+    };
+    let vertical_align = match choice("vertical")? {
+        "top" => BackgroundImageVerticalAlign::Top,
+        "middle" => BackgroundImageVerticalAlign::Middle,
+        "bottom" => BackgroundImageVerticalAlign::Bottom,
+        _ => return Err("invalid vertical alignment".to_owned()),
+    };
+    image.opacity = opacity;
+    image.brightness = brightness;
+    image.fit = fit;
+    image.horizontal_align = horizontal_align;
+    image.vertical_align = vertical_align;
+    Ok(())
 }
 
 fn background_from_setting(value: Option<&str>) -> Result<BackgroundImage, String> {
@@ -224,5 +352,48 @@ mod tests {
         assert_eq!(image.opacity, 0.5);
         assert_eq!(image.brightness, 0.7);
         assert!(background_from_setting(Some("background_image false")).is_err());
+    }
+
+    fn form_values() -> BTreeMap<String, PromptValue> {
+        BTreeMap::from([
+            ("opacity".into(), PromptValue::Text("0.35".into())),
+            ("brightness".into(), PromptValue::Text("1".into())),
+            ("fit".into(), PromptValue::Choice("contain".into())),
+            ("horizontal".into(), PromptValue::Choice("right".into())),
+            ("vertical".into(), PromptValue::Choice("top".into())),
+        ])
+    }
+
+    #[test]
+    fn applies_form_to_current_image_without_changing_path() {
+        let mut image = BackgroundImage::new("/new.jpg");
+        apply_form(&mut image, &form_values()).unwrap();
+        assert_eq!(image.path, "/new.jpg");
+        assert_eq!(image.opacity, 0.35);
+        assert_eq!(image.brightness, 1.0);
+        assert_eq!(image.fit, BackgroundImageFit::Contain);
+        assert_eq!(
+            image.horizontal_align,
+            BackgroundImageHorizontalAlign::Right
+        );
+        assert_eq!(image.vertical_align, BackgroundImageVerticalAlign::Top);
+        assert!(settings_dialog(&image).check().is_ok());
+    }
+
+    #[test]
+    fn invalid_form_does_not_change_background() {
+        let image = BackgroundImage::new("");
+        for value in ["-0.1", "1.00000001", "NaN", "inf", ""] {
+            let mut values = form_values();
+            values.insert("opacity".into(), PromptValue::Text(value.into()));
+            let mut result = image.clone();
+            assert!(apply_form(&mut result, &values).is_err());
+            assert_eq!(result, image);
+        }
+        let mut values = form_values();
+        values.insert("fit".into(), PromptValue::Choice("stretch".into()));
+        let mut result = image.clone();
+        assert!(apply_form(&mut result, &values).is_err());
+        assert_eq!(result, image);
     }
 }
