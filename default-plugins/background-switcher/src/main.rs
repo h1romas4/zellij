@@ -182,6 +182,7 @@ fn settings_dialog(image: &BackgroundImage) -> PromptRequest {
     .message("Changes apply to this session only.")
     .buttons("Apply", "Cancel")
     .placement(PromptPlacement::Center)
+    .capture_all_keys(true)
 }
 
 fn apply_form(

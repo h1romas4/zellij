@@ -170,7 +170,15 @@ fn background_switcher_loads_hidden_and_reconfigures_without_saving() {
         reply_with_background("", response_channel);
         loop {
             let (instruction, _) = screen.recv_timeout(Duration::from_secs(30)).unwrap();
-            if let ScreenInstruction::OpenPromptPopup { caller, .. } = instruction {
+            if let ScreenInstruction::OpenPromptPopup {
+                caller,
+                focused,
+                capture_all_keys,
+                ..
+            } = instruction
+            {
+                assert!(focused);
+                assert!(capture_all_keys);
                 break caller;
             }
         }
