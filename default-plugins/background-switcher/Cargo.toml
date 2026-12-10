@@ -1,0 +1,15 @@
+[package]
+name = "background-switcher"
+version = "0.1.0"
+authors = ["Zellij Contributors"]
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kdl = { workspace = true }
+rand = { workspace = true }
+zellij-tile = { path = "../../zellij-tile" }
+zellij-utils = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

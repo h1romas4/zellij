@@ -62,6 +62,7 @@ members = [
     "default-plugins/prompt",
     "default-plugins/context-menu",
     "default-plugins/devtools",
+    "default-plugins/background-switcher",
     "zellij-client",
     "zellij-integration-tests",
     "zellij-server",
