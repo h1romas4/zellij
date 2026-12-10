@@ -229,6 +229,7 @@ pub const ZELLIJ_BUILTIN_PLUGIN_NAMES: &[&str] = &[
     "prompt",
     "context-menu",
     "devtools",
+    "background-switcher",
 ];
 
 // Plugins are taken from:
@@ -276,6 +277,7 @@ fn zellij_builtin_plugins() -> Vec<DistributionPlugin> {
         builtin_plugin!("prompt"),
         builtin_plugin!("context-menu"),
         builtin_plugin!("devtools"),
+        builtin_plugin!("background-switcher"),
     ]
 }
 

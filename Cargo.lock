@@ -436,6 +436,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "background-switcher"
+version = "0.1.0"
+dependencies = [
+ "kdl",
+ "rand 0.10.2",
+ "tempfile",
+ "zellij-tile",
+ "zellij-utils",
+]
+
+[[package]]
 name = "backtrace"
 version = "0.3.76"
 source = "registry+https://github.com/rust-lang/crates.io-index"

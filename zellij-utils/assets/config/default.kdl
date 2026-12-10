@@ -43,6 +43,7 @@ plugins {
     devtools location="zellij:devtools"
     context-menu location="zellij:context-menu"
     prompt location="zellij:prompt"
+    background-switcher location="zellij:background-switcher"
 }
 
 // Plugins to load in the background when a new session starts
@@ -753,6 +754,8 @@ web_client {
 //     // opacity and brightness range from 0.0 to 1.0; both default to 1.0.
 //     // Window opacity and opacity_mode still apply independently.
 //     background_image "/home/user/Pictures/wallpaper.jpg" fit="cover" horizontal_align="center" vertical_align="middle" opacity=0.5 brightness=0.7
+//     // To switch images with a keybinding, configure and load the
+//     // background-switcher plugin as described in its README.
 //
 //     // Font family to render with, resolved through the system's font
 //     // configuration. An unresolvable family falls back to the built-in font.
