@@ -67,6 +67,60 @@ fn background_switcher_loads_hidden_and_reconfigures_without_saving() {
         }
     };
     assert!(suppressed);
+    let receive_switch = |current: &str| {
+        let config = loop {
+            let (instruction, _) =
+                server
+                    .recv_timeout(Duration::from_secs(30))
+                    .unwrap_or_else(|e| {
+                        panic!(
+                            "server timeout: {e}; screen events: {:?}",
+                            screen.try_iter().collect::<Vec<_>>()
+                        )
+                    });
+            match instruction {
+                ServerInstruction::ReadConfig {
+                    client_id,
+                    response_channel,
+                } => {
+                    assert_eq!(client_id, 1);
+                    response_channel
+                        .send(ConfigSnapshot {
+                            settings: vec![ConfigSettingState {
+                                key: SettingKey::TerminalBackgroundImage,
+                                saved_value: None,
+                                current_value: Some(format!(
+                                    "background_image \"{current}\" fit=\"contain\" opacity=0.5"
+                                )),
+                                set_in_file: true,
+                            }],
+                            ..Default::default()
+                        })
+                        .unwrap();
+                },
+                ServerInstruction::Reconfigure {
+                    client_id,
+                    config,
+                    write_config_to_disk,
+                } => {
+                    assert_eq!(client_id, 1);
+                    assert!(!write_config_to_disk);
+                    break config;
+                },
+                _ => {},
+            }
+        };
+        let parsed = Config::from_kdl(&config, None).unwrap();
+        let image = parsed.terminal.background_image.unwrap();
+        assert_eq!(image.opacity, 0.5);
+        assert_eq!(
+            image.fit,
+            zellij_utils::input::terminal::BackgroundImageFit::Contain
+        );
+        image.path
+    };
+    let initial = receive_switch("");
+    assert!(initial == first.to_str().unwrap() || initial == second.to_str().unwrap());
     sender
         .send(PluginInstruction::KeybindPipe {
             name: "background-switcher".to_owned(),
@@ -84,56 +138,12 @@ fn background_switcher_loads_hidden_and_reconfigures_without_saving() {
             notification_end: None,
         })
         .unwrap();
-    let config = loop {
-        let (instruction, _) = server
-            .recv_timeout(Duration::from_secs(30))
-            .unwrap_or_else(|e| {
-                panic!(
-                    "server timeout: {e}; screen events: {:?}",
-                    screen.try_iter().collect::<Vec<_>>()
-                )
-            });
-        match instruction {
-            ServerInstruction::ReadConfig {
-                client_id,
-                response_channel,
-            } => {
-                assert_eq!(client_id, 1);
-                response_channel
-                    .send(ConfigSnapshot {
-                        settings: vec![ConfigSettingState {
-                            key: SettingKey::TerminalBackgroundImage,
-                            saved_value: None,
-                            current_value: Some(format!(
-                                "background_image \"{}\" fit=\"contain\" opacity=0.5",
-                                first.display()
-                            )),
-                            set_in_file: true,
-                        }],
-                        ..Default::default()
-                    })
-                    .unwrap();
-            },
-            ServerInstruction::Reconfigure {
-                client_id,
-                config,
-                write_config_to_disk,
-            } => {
-                assert_eq!(client_id, 1);
-                assert!(!write_config_to_disk);
-                break config;
-            },
-            _ => {},
-        }
-    };
-    let parsed = Config::from_kdl(&config, None).unwrap();
-    let image = parsed.terminal.background_image.unwrap();
-    assert_eq!(image.path, second.to_str().unwrap());
-    assert_eq!(image.opacity, 0.5);
-    assert_eq!(
-        image.fit,
-        zellij_utils::input::terminal::BackgroundImageFit::Contain
-    );
+    let next = receive_switch(&initial);
+    if initial == first.to_str().unwrap() {
+        assert_eq!(next, second.to_str().unwrap());
+    } else {
+        assert_eq!(next, first.to_str().unwrap());
+    }
     assert!(!screen.try_iter().any(|(instruction, _)| matches!(
         instruction,
         ScreenInstruction::AddPlugin(_, _, _, _, _, _, id, _, _, false, ..) if id != plugin_id

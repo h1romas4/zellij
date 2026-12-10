@@ -1,7 +1,7 @@
 # Background switcher
 
-The background switcher changes the acting Zellij terminal's background to a
-random JPEG or PNG in a directory. It preserves the current fit, alignment,
+The background switcher selects a random JPEG or PNG in a directory when it
+loads and changes the acting Zellij terminal's background. It preserves the current fit, alignment,
 opacity and brightness. The change is temporary and does not update the config
 file. At least two images are needed to guarantee a different image each time.
 Images in subdirectories and symbolic links are not followed.
@@ -23,6 +23,9 @@ keybinds {
         bind "Ctrl Shift w" { MessagePlugin "background-switcher"; }
     }
 }
+terminal {
+    background_image "" fit="cover" opacity=0.5 brightness=0.7
+}
 ```
 
 Restart the session after changing the plugin configuration. The shortcut only
@@ -31,4 +34,4 @@ written to the Zellij log. This plugin requires a local Zellij terminal; a
 remote terminal connected through the web server uses its local configuration.
 When multiple clients are attached to the same session, `MessagePlugin` sends
 the shortcut to every matching client instance, so their backgrounds may all
-change.
+change. The plugin also selects an image when each client instance loads.

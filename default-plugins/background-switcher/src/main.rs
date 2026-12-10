@@ -31,6 +31,7 @@ impl ZellijPlugin for State {
             eprintln!("background-switcher: directory must be absolute: {directory}");
             return;
         }
+        self.pending = 1;
         change_host_folder(self.directory.clone());
     }
 
