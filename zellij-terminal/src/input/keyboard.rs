@@ -793,6 +793,15 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_shift_w_matches_the_configured_binding() {
+        let binding: KeyWithModifier = "Ctrl Shift w".parse().unwrap();
+        let shifted = layered("W", "w", ModifiersState::CONTROL | ModifiersState::SHIFT);
+        let unshifted = layered("w", "w", ModifiersState::CONTROL);
+        assert_eq!(translate(&shifted), Some(binding.clone()));
+        assert_ne!(translate(&unshifted), Some(binding));
+    }
+
+    #[test]
     fn a_character_ctrl_alt_types_as_altgr_is_still_typed() {
         let ctrl_alt = ModifiersState::CONTROL | ModifiersState::ALT;
         assert_eq!(

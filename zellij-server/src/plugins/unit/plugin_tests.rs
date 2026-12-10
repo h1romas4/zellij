@@ -29,6 +29,118 @@ use crate::{plugins::PluginInstruction, pty::PtyInstruction};
 
 use zellij_utils::channels::{self, ChannelWithContext, Receiver};
 
+#[test]
+fn background_switcher_loads_hidden_and_reconfigures_without_saving() {
+    use std::time::Duration;
+    use zellij_utils::data::{ConfigSettingState, ConfigSnapshot, PluginTag, SettingKey};
+    use zellij_utils::input::config::Config;
+
+    let images = tempdir().unwrap();
+    let first = images.path().join("first.jpg");
+    let second = images.path().join("second.png");
+    std::fs::write(&first, []).unwrap();
+    std::fs::write(&second, []).unwrap();
+    let configuration = BTreeMap::from([(
+        "directory".to_owned(),
+        images.path().to_str().unwrap().to_owned(),
+    )]);
+    let plugin = RunPlugin {
+        location: RunPluginLocation::Zellij(PluginTag::new("background-switcher")),
+        configuration: PluginUserConfiguration::new(configuration.clone()),
+        ..Default::default()
+    };
+    let (sender, server, screen, teardown) =
+        create_plugin_thread_with_server_receiver(Some(images.path().to_path_buf()), None);
+    sender.send(PluginInstruction::AddClient(1)).unwrap();
+    sender
+        .send(PluginInstruction::LoadBackgroundPlugin(
+            RunPluginOrAlias::RunPlugin(plugin),
+            1,
+        ))
+        .unwrap();
+    let (plugin_id, suppressed) = loop {
+        let (instruction, _) = screen.recv_timeout(Duration::from_secs(30)).unwrap();
+        if let ScreenInstruction::AddPlugin(_, _, _, _, _, _, id, _, _, suppressed, ..) =
+            instruction
+        {
+            break (id, suppressed);
+        }
+    };
+    assert!(suppressed);
+    sender
+        .send(PluginInstruction::KeybindPipe {
+            name: "background-switcher".to_owned(),
+            payload: None,
+            plugin: Some("zellij:background-switcher".to_owned()),
+            args: None,
+            configuration: Some(configuration),
+            floating: Some(false),
+            pane_id_to_replace: None,
+            pane_title: None,
+            cwd: None,
+            skip_cache: false,
+            cli_client_id: 1,
+            plugin_and_client_id: None,
+            notification_end: None,
+        })
+        .unwrap();
+    let config = loop {
+        let (instruction, _) = server
+            .recv_timeout(Duration::from_secs(30))
+            .unwrap_or_else(|e| {
+                panic!(
+                    "server timeout: {e}; screen events: {:?}",
+                    screen.try_iter().collect::<Vec<_>>()
+                )
+            });
+        match instruction {
+            ServerInstruction::ReadConfig {
+                client_id,
+                response_channel,
+            } => {
+                assert_eq!(client_id, 1);
+                response_channel
+                    .send(ConfigSnapshot {
+                        settings: vec![ConfigSettingState {
+                            key: SettingKey::TerminalBackgroundImage,
+                            saved_value: None,
+                            current_value: Some(format!(
+                                "background_image \"{}\" fit=\"contain\" opacity=0.5",
+                                first.display()
+                            )),
+                            set_in_file: true,
+                        }],
+                        ..Default::default()
+                    })
+                    .unwrap();
+            },
+            ServerInstruction::Reconfigure {
+                client_id,
+                config,
+                write_config_to_disk,
+            } => {
+                assert_eq!(client_id, 1);
+                assert!(!write_config_to_disk);
+                break config;
+            },
+            _ => {},
+        }
+    };
+    let parsed = Config::from_kdl(&config, None).unwrap();
+    let image = parsed.terminal.background_image.unwrap();
+    assert_eq!(image.path, second.to_str().unwrap());
+    assert_eq!(image.opacity, 0.5);
+    assert_eq!(
+        image.fit,
+        zellij_utils::input::terminal::BackgroundImageFit::Contain
+    );
+    assert!(!screen.try_iter().any(|(instruction, _)| matches!(
+        instruction,
+        ScreenInstruction::AddPlugin(_, _, _, _, _, _, id, _, _, false, ..) if id != plugin_id
+    )));
+    teardown();
+}
+
 macro_rules! log_actions_in_thread {
     ( $arc_mutex_log:expr, $exit_event:path, $receiver:expr, $exit_after_count:expr ) => {
         std::thread::Builder::new()

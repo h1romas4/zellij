@@ -19,6 +19,62 @@ fn key(text: &str) -> KeyWithModifier {
 }
 
 #[test]
+fn background_switcher_alias_and_shortcut_target_the_loaded_plugin() {
+    use crate::input::actions::Action;
+    use crate::input::layout::RunPluginOrAlias;
+    let config = load(
+        r#"
+        plugins {
+            background-switcher location="zellij:background-switcher" {
+                directory "/wallpapers"
+            }
+        }
+        load_plugins { "background-switcher"; }
+        keybinds {
+            normal {
+                bind "Ctrl Shift w" { MessagePlugin "background-switcher"; }
+            }
+        }
+        "#,
+    );
+    let mut background = config.background_plugins[0].clone();
+    background.populate_run_plugin_if_needed(&config.plugins);
+    let loaded = background.get_run_plugin().unwrap();
+    assert_eq!(
+        loaded
+            .configuration
+            .inner()
+            .get("directory")
+            .map(String::as_str),
+        Some("/wallpapers")
+    );
+    let actions = config
+        .keybinds
+        .get_actions_for_key_in_mode(&InputMode::Normal, &key("Ctrl Shift w"))
+        .unwrap();
+    let Action::KeybindPipe {
+        plugin: Some(plugin),
+        configuration,
+        cwd,
+        ..
+    } = &actions[0]
+    else {
+        panic!("shortcut is not a plugin message");
+    };
+    let target =
+        RunPluginOrAlias::from_url(plugin, configuration, Some(&config.plugins), cwd.clone())
+            .unwrap()
+            .get_run_plugin()
+            .unwrap();
+    assert_eq!(loaded.location, target.location);
+    assert_eq!(loaded.configuration, target.configuration);
+    assert!(config
+        .keybinds
+        .get_actions_for_key_in_mode(&InputMode::Locked, &key("Ctrl Shift w"))
+        .is_none());
+}
+
+#[test]
 fn colours_are_read_in_every_accepted_format() {
     assert_eq!(
         parse_colour("#fff"),
