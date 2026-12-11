@@ -30,7 +30,7 @@ use crate::{plugins::PluginInstruction, pty::PtyInstruction};
 use zellij_utils::channels::{self, ChannelWithContext, Receiver};
 
 #[test]
-fn background_switcher_loads_hidden_and_reconfigures_without_saving() {
+fn background_switcher_saves_and_restores_without_changing_config_file() {
     use std::time::Duration;
     use zellij_utils::data::{ConfigSettingState, ConfigSnapshot, PluginTag, SettingKey};
     use zellij_utils::input::config::Config;
@@ -55,7 +55,7 @@ fn background_switcher_loads_hidden_and_reconfigures_without_saving() {
     sender.send(PluginInstruction::AddClient(1)).unwrap();
     sender
         .send(PluginInstruction::LoadBackgroundPlugin(
-            RunPluginOrAlias::RunPlugin(plugin),
+            RunPluginOrAlias::RunPlugin(plugin.clone()),
             1,
         ))
         .unwrap();
@@ -129,6 +129,18 @@ fn background_switcher_loads_hidden_and_reconfigures_without_saving() {
     };
     let initial = receive_switch("");
     assert!(initial == first.to_str().unwrap() || initial == second.to_str().unwrap());
+    let saved = || {
+        Config::from_kdl(
+            &std::fs::read_to_string(images.path().join(".zellij-background-switcher.kdl"))
+                .unwrap(),
+            None,
+        )
+        .unwrap()
+        .terminal
+        .background_image
+        .unwrap()
+    };
+    assert_eq!(saved().path, initial);
     let send_pipe = |name: &str| {
         sender
             .send(PluginInstruction::KeybindPipe {
@@ -157,6 +169,7 @@ fn background_switcher_loads_hidden_and_reconfigures_without_saving() {
     }
     send_pipe("clear");
     assert_eq!(receive_switch(&next), "");
+    assert_eq!(saved().path, "");
 
     let open_settings = || {
         send_pipe("settings");
@@ -243,10 +256,45 @@ fn background_switcher_loads_hidden_and_reconfigures_without_saving() {
         image.vertical_align,
         zellij_utils::input::terminal::BackgroundImageVerticalAlign::Bottom
     );
+    assert_eq!(saved(), image);
     assert!(!screen.try_iter().any(|(instruction, _)| matches!(
         instruction,
         ScreenInstruction::AddPlugin(_, _, _, _, _, _, id, _, _, false, ..) if id != plugin_id
     )));
+    teardown();
+
+    let (sender, server, screen, teardown) =
+        create_plugin_thread_with_server_receiver(Some(images.path().to_path_buf()), None);
+    sender.send(PluginInstruction::AddClient(1)).unwrap();
+    sender
+        .send(PluginInstruction::LoadBackgroundPlugin(
+            RunPluginOrAlias::RunPlugin(plugin),
+            1,
+        ))
+        .unwrap();
+    let restored = loop {
+        let (instruction, _) = server.recv_timeout(Duration::from_secs(30)).unwrap();
+        match instruction {
+            ServerInstruction::Reconfigure {
+                config,
+                write_config_to_disk,
+                ..
+            } => {
+                assert!(!write_config_to_disk);
+                break Config::from_kdl(&config, None)
+                    .unwrap()
+                    .terminal
+                    .background_image
+                    .unwrap();
+            },
+            ServerInstruction::ReadConfig { .. } => {
+                panic!("restore unexpectedly chose a random image")
+            },
+            _ => {},
+        }
+    };
+    assert_eq!(restored, image);
+    drop(screen);
     teardown();
 }
 

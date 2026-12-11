@@ -1,9 +1,11 @@
 # Background switcher
 
-The background switcher selects a random JPEG or PNG in a directory when it
-loads and changes the acting Zellij terminal's background. It preserves the current fit, alignment,
-opacity and brightness. The change is temporary and does not update the config
-file. At least two images are needed to guarantee a different image each time.
+The background switcher restores the last selected background and its fit,
+alignment, opacity and brightness when it loads. The first time it loads, it
+selects a random JPEG or PNG. It stores the background, including a cleared
+background, in `.zellij-background-switcher.kdl` inside the configured directory;
+the directory must be writable. It does not update the Zellij config file.
+At least two images are needed to guarantee a different image each time.
 Images in subdirectories and symbolic links are not followed.
 
 Add these blocks to `config.kdl`, replacing the directory with an absolute path
@@ -34,10 +36,11 @@ Restart the session after changing the plugin configuration. The shortcut only
 works in normal mode. Errors such as an inaccessible or empty directory are
 written to the Zellij log. Ctrl+Shift+R removes the image without resetting its
 appearance settings. Ctrl+Shift+E opens a dialog to adjust opacity, brightness,
-fit and alignment. The values apply to the current session only and are not
-saved to the configuration file; Cancel leaves them unchanged. Image selection
-and removal are also temporary. This plugin requires a local Zellij terminal; a
+fit and alignment. Changes are saved for the next session; Cancel leaves them
+unchanged. If saving fails, the change is not applied and an error is shown.
+This plugin requires a local Zellij terminal; a
 remote terminal connected through the web server uses its local configuration.
 When multiple clients are attached to the same session, `MessagePlugin` sends
 the shortcut to every matching client instance, so their backgrounds may all
-change. The plugin also selects an image when each client instance loads.
+change. Clients using the same directory share the saved background; the last
+change wins.

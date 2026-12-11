@@ -1,5 +1,6 @@
 use rand::RngExt;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use zellij_tile::prelude::*;
 use zellij_utils::input::terminal::TerminalConfig;
@@ -9,9 +10,17 @@ struct State {
     directory: PathBuf,
     ready: bool,
     failed: bool,
-    pending: usize,
+    pending: VecDeque<Pending>,
     settings_prompt: Option<u64>,
 }
+
+enum Pending {
+    Restore,
+    Switch,
+    Clear,
+}
+
+const STATE_FILE: &str = ".zellij-background-switcher.kdl";
 
 register_plugin!(State);
 
@@ -33,7 +42,7 @@ impl ZellijPlugin for State {
             eprintln!("background-switcher: directory must be absolute: {directory}");
             return;
         }
-        self.pending = 1;
+        self.pending.push_back(Pending::Restore);
         change_host_folder(self.directory.clone());
     }
 
@@ -41,14 +50,20 @@ impl ZellijPlugin for State {
         match event {
             Event::HostFolderChanged(path) if path == self.directory => {
                 self.ready = true;
-                while self.pending > 0 {
-                    self.pending -= 1;
-                    self.switch();
+                while let Some(action) = self.pending.pop_front() {
+                    let result = match action {
+                        Pending::Restore => self.restore(),
+                        Pending::Switch => self.try_switch(),
+                        Pending::Clear => self.clear(),
+                    };
+                    if let Err(error) = result {
+                        self.report_error(&error);
+                    }
                 }
             },
             Event::FailedToChangeHostFolder(error) => {
                 self.failed = true;
-                self.pending = 0;
+                self.pending.clear();
                 eprintln!(
                     "background-switcher: cannot access {}: {}",
                     self.directory.display(),
@@ -77,19 +92,28 @@ impl ZellijPlugin for State {
         match message.name.as_str() {
             "background-switcher" | "zellij:background-switcher" | "next" => {
                 if self.ready {
-                    self.switch();
+                    if let Err(error) = self.try_switch() {
+                        self.report_error(&error);
+                    }
                 } else if self.failed {
                     self.report_error("directory is unavailable");
                 } else {
-                    self.pending += 1;
+                    self.pending.push_back(Pending::Switch);
                 }
             },
             "clear" => {
-                self.pending = 0;
-                if let Err(error) = self.clear() {
-                    self.report_error(&error);
+                self.pending.clear();
+                if self.ready {
+                    if let Err(error) = self.clear() {
+                        self.report_error(&error);
+                    }
+                } else if self.failed {
+                    self.report_error("directory is unavailable");
+                } else {
+                    self.pending.push_back(Pending::Clear);
                 }
             },
+            "settings" if !self.ready => self.report_error("directory is not available yet"),
             "settings" if self.settings_prompt.is_none() => match current_background() {
                 Ok(image) => self.settings_prompt = Some(prompt(settings_dialog(&image))),
                 Err(error) => self.report_error(&error),
@@ -101,9 +125,13 @@ impl ZellijPlugin for State {
 }
 
 impl State {
-    fn switch(&mut self) {
-        if let Err(error) = self.try_switch() {
-            self.report_error(&error);
+    fn restore(&mut self) -> Result<(), String> {
+        match read_saved_background(Path::new("/host"))? {
+            Some(image) => {
+                set_terminal_background_image(Some(image), false);
+                Ok(())
+            },
+            None => self.try_switch(),
         }
     }
 
@@ -116,20 +144,23 @@ impl State {
             .to_str()
             .ok_or("selected image path is not valid UTF-8")?
             .to_owned();
-        set_terminal_background_image(Some(image), false);
-        Ok(())
+        self.save_and_apply(image)
     }
 
     fn clear(&self) -> Result<(), String> {
         let mut image = current_background()?;
         image.path.clear();
-        set_terminal_background_image(Some(image), false);
-        Ok(())
+        self.save_and_apply(image)
     }
 
     fn apply_settings(&self, values: &BTreeMap<String, PromptValue>) -> Result<(), String> {
         let mut image = current_background()?;
         apply_form(&mut image, values)?;
+        self.save_and_apply(image)
+    }
+
+    fn save_and_apply(&self, image: BackgroundImage) -> Result<(), String> {
+        save_background(Path::new("/host"), &image)?;
         set_terminal_background_image(Some(image), false);
         Ok(())
     }
@@ -138,6 +169,55 @@ impl State {
         eprintln!("background-switcher: {error}");
         prompt(PromptRequest::info("Background image", error).placement(PromptPlacement::Center));
     }
+}
+
+fn read_saved_background(directory: &Path) -> Result<Option<BackgroundImage>, String> {
+    let path = directory.join(STATE_FILE);
+    let contents = match std::fs::read_to_string(&path) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("cannot read saved background: {error}")),
+    };
+    let document = contents
+        .parse::<kdl::KdlDocument>()
+        .map_err(|error| format!("invalid saved background: {error}"))?;
+    let terminal = document
+        .get("terminal")
+        .ok_or("saved background is missing terminal")?;
+    let image = TerminalConfig::from_kdl(terminal)
+        .map_err(|error| format!("invalid saved background: {error}"))?
+        .background_image
+        .ok_or("saved background image is missing")?;
+    Ok(Some(image))
+}
+
+fn save_background(directory: &Path, image: &BackgroundImage) -> Result<(), String> {
+    let contents = TerminalConfig {
+        background_image: Some(image.clone()),
+        ..TerminalConfig::default()
+    }
+    .to_kdl()
+    .ok_or("cannot serialize background")?
+    .to_string();
+    let temp_path = directory.join(format!(".{STATE_FILE}.{:016x}.tmp", rand::random::<u64>()));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp_path)
+        .map_err(|error| format!("cannot create background state file: {error}"))?;
+    let result = file.write_all(contents.as_bytes()).and_then(|_| {
+        file.sync_all()?;
+        std::fs::rename(&temp_path, directory.join(STATE_FILE))
+    });
+    if let Err(error) = result {
+        if let Err(cleanup_error) = std::fs::remove_file(&temp_path) {
+            return Err(format!(
+                "cannot save background: {error}; cannot remove temporary file: {cleanup_error}"
+            ));
+        }
+        return Err(format!("cannot save background: {error}"));
+    }
+    Ok(())
 }
 
 fn current_background() -> Result<BackgroundImage, String> {
@@ -179,7 +259,7 @@ fn settings_dialog(image: &BackgroundImage) -> PromptRequest {
             .default_value(vertical),
     ])
     .title("Background image")
-    .message("Changes apply to this session only.")
+    .message("Changes are saved for the next session.")
     .buttons("Apply", "Cancel")
     .placement(PromptPlacement::Center)
     .capture_all_keys(true)
@@ -396,5 +476,36 @@ mod tests {
         let mut result = image.clone();
         assert!(apply_form(&mut result, &values).is_err());
         assert_eq!(result, image);
+    }
+
+    #[test]
+    fn saves_and_restores_background_including_a_cleared_path() {
+        let directory = tempfile::tempdir().unwrap();
+        assert_eq!(read_saved_background(directory.path()).unwrap(), None);
+        let mut image = BackgroundImage::new("/wallpapers/a \"quote\".jpg");
+        apply_form(&mut image, &form_values()).unwrap();
+        save_background(directory.path(), &image).unwrap();
+        assert_eq!(
+            read_saved_background(directory.path()).unwrap(),
+            Some(image.clone())
+        );
+        image.path.clear();
+        save_background(directory.path(), &image).unwrap();
+        assert_eq!(
+            read_saved_background(directory.path()).unwrap(),
+            Some(image)
+        );
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn invalid_or_unwritable_saved_state_is_reported() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(directory.path().join(STATE_FILE), "invalid").unwrap();
+        assert!(read_saved_background(directory.path()).is_err());
+        std::fs::remove_file(directory.path().join(STATE_FILE)).unwrap();
+        std::fs::create_dir(directory.path().join(STATE_FILE)).unwrap();
+        assert!(save_background(directory.path(), &BackgroundImage::new("/a.jpg")).is_err());
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
     }
 }
