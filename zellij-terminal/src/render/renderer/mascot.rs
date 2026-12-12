@@ -91,6 +91,8 @@ pub(super) struct Mascot {
     angle: Option<glow::UniformLocation>,
     count: i32,
     started: Instant,
+    last_frame: Instant,
+    motion: crate::render::mascot::Motion,
 }
 
 impl Mascot {
@@ -204,6 +206,8 @@ impl Mascot {
             angle: gl.get_uniform_location(program, "u_angle"),
             count: (model.vertices.len() / 9) as i32,
             started: Instant::now(),
+            last_frame: Instant::now(),
+            motion: crate::render::mascot::Motion::new(),
         })
     }
 
@@ -242,10 +246,20 @@ impl Renderer {
         self.mascot.is_some()
     }
 
-    pub(super) unsafe fn draw_mascot(&self, target: (u32, u32)) {
-        let Some(mascot) = &self.mascot else { return };
-        let (x, y, size, angle) =
-            crate::render::mascot::pose(mascot.started.elapsed().as_secs_f32(), target);
+    pub(super) unsafe fn draw_mascot(&mut self, target: (u32, u32)) {
+        let Some(mascot) = &mut self.mascot else {
+            return;
+        };
+        let now = Instant::now();
+        mascot.motion.advance(
+            now.duration_since(mascot.last_frame)
+                .as_secs_f32()
+                .min(0.25),
+        );
+        mascot.last_frame = now;
+        let (x, y, size, angle, roll) = mascot
+            .motion
+            .pose(now.duration_since(mascot.started).as_secs_f32(), target);
         let previous = self.gl.get_parameter_framebuffer(glow::FRAMEBUFFER_BINDING);
         self.gl
             .bind_framebuffer(glow::FRAMEBUFFER, Some(mascot.framebuffer));
@@ -264,10 +278,12 @@ impl Renderer {
         self.gl.bind_framebuffer(glow::FRAMEBUFFER, previous);
         self.gl.viewport(0, 0, target.0 as i32, target.1 as i32);
         let mut vertices = Vec::with_capacity(42);
+        let center = (x + size * 0.5, y + size * 0.5);
         for ((px, py), (u, v)) in quad_corners(x, y, x + size, y + size)
             .into_iter()
             .zip(quad_corners(0.0, 1.0, 1.0, 0.0))
         {
+            let (px, py) = rotate_clockwise((px, py), center, roll);
             vertices.extend_from_slice(&[px, py, u, v, 1.0, 1.0, 1.0]);
         }
         self.gl.active_texture(glow::TEXTURE0);
@@ -280,5 +296,25 @@ impl Renderer {
             (target.0 as f32, target.1 as f32),
             (0.0, 0.0),
         );
+    }
+}
+
+fn rotate_clockwise(point: (f32, f32), center: (f32, f32), angle: f32) -> (f32, f32) {
+    let (sin, cos) = angle.sin_cos();
+    let dx = point.0 - center.0;
+    let dy = point.1 - center.1;
+    (
+        center.0 + cos * dx - sin * dy,
+        center.1 + sin * dx + cos * dy,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn quarter_turn_rotates_top_to_right() {
+        let (x, y) = super::rotate_clockwise((0.0, -1.0), (0.0, 0.0), std::f32::consts::FRAC_PI_2);
+        assert!((x - 1.0).abs() < 0.0001);
+        assert!(y.abs() < 0.0001);
     }
 }
