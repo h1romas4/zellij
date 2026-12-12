@@ -2,6 +2,7 @@ pub mod atlas;
 pub mod background;
 pub mod graphics;
 pub mod image_io;
+pub(crate) mod mascot;
 pub mod pacing;
 pub mod renderer;
 pub mod retained;

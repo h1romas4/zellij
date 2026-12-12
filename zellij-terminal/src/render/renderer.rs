@@ -12,6 +12,7 @@ use zellij_utils::input::terminal::BackgroundImage;
 mod atlas_upload;
 mod background;
 mod images;
+mod mascot;
 pub(crate) mod programs;
 mod rows;
 mod vertices;
@@ -66,6 +67,8 @@ pub struct Renderer {
     background_color: Option<glow::UniformLocation>,
     background_config: Option<BackgroundImage>,
     background_texture: Option<(glow::Texture, u32, u32)>,
+    mascot_path: Option<String>,
+    mascot: Option<mascot::Mascot>,
     layer_vertices: Vec<f32>,
     mask_atlas: AtlasTexture,
     color_atlas: AtlasTexture,
@@ -189,6 +192,8 @@ impl Renderer {
                 background_color,
                 background_config: None,
                 background_texture: None,
+                mascot_path: None,
+                mascot: None,
                 layer_vertices: Vec::new(),
                 mask_atlas,
                 color_atlas,
@@ -264,6 +269,7 @@ impl Renderer {
         let origin = (frame.origin.0 as f32, frame.origin.1 as f32);
         unsafe {
             self.draw_background(target, scene.clear(), transparency.clear_alpha());
+            self.draw_mascot(target);
             if !frame.margins.is_empty() {
                 let mut margins = Vec::with_capacity(
                     frame.margins.len() * VERTICES_PER_QUAD * SOLID_STRIDE as usize / 4,

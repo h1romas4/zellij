@@ -48,6 +48,7 @@ fn geometry() -> Geometry {
 fn test_options(intercept_paste: bool) -> Options {
     Options {
         background_image: None,
+        background_mascot: None,
         font: FontOptions {
             family: None,
             size: DEFAULT_FONT_SIZE,

@@ -19,6 +19,7 @@ use crate::text::font::{
 #[derive(Debug, Clone, PartialEq)]
 pub struct Options {
     pub background_image: Option<BackgroundImage>,
+    pub background_mascot: Option<String>,
     pub font: FontOptions,
     pub bidi: BidiMode,
     pub paste_keys: Vec<KeyWithModifier>,
@@ -106,6 +107,10 @@ pub fn resolve(settings: &Settings, mode: Option<HostTerminalThemeMode>) -> Opti
             .background_image
             .clone()
             .filter(|image| !image.path.is_empty()),
+        background_mascot: section
+            .background_mascot
+            .clone()
+            .filter(|path| !path.is_empty()),
         font: FontOptions {
             family: named_family(&section.font),
             bold_family: named_family(&section.font_bold),
@@ -341,6 +346,7 @@ fn srgb(color: PaletteColor, paints: &Paints) -> Srgb {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Change {
     pub background_image: bool,
+    pub background_mascot: bool,
     pub fonts: bool,
     pub bidi: bool,
     pub paints: bool,
@@ -372,6 +378,7 @@ impl Change {
     pub fn between(current: &Options, next: &Options) -> Self {
         Self {
             background_image: current.background_image != next.background_image,
+            background_mascot: current.background_mascot != next.background_mascot,
             fonts: current.font != next.font,
             bidi: current.bidi != next.bidi,
             paints: current.paints != next.paints,
@@ -410,6 +417,7 @@ impl Change {
 
     pub fn is_anything(&self) -> bool {
         self.background_image
+            || self.background_mascot
             || self.fonts
             || self.bidi
             || self.paints
@@ -439,6 +447,7 @@ impl Change {
 
     pub fn needs_redraw(&self) -> bool {
         self.background_image
+            || self.background_mascot
             || self.paints
             || self.bidi
             || self.cursor_shape
