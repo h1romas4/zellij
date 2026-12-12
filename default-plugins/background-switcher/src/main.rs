@@ -1,4 +1,4 @@
-use rand::RngExt;
+use rand::seq::SliceRandom;
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -12,6 +12,52 @@ struct State {
     failed: bool,
     pending: VecDeque<Pending>,
     settings_prompt: Option<u64>,
+    images: ImageShuffle,
+}
+
+#[derive(Default)]
+struct ImageShuffle {
+    all: Vec<PathBuf>,
+    remaining: Vec<PathBuf>,
+    last: Option<PathBuf>,
+}
+
+impl ImageShuffle {
+    fn new(images: Vec<PathBuf>) -> Self {
+        Self {
+            all: images,
+            ..Self::default()
+        }
+    }
+
+    fn restored(&mut self, current: &Path) {
+        if self.all.iter().any(|image| image == current) {
+            self.remaining = self.all.clone();
+            self.remaining.shuffle(&mut rand::rng());
+            self.remaining.retain(|image| image != current);
+            self.last = Some(current.to_path_buf());
+        }
+    }
+
+    fn next(&mut self, current: Option<&Path>) -> Result<&Path, String> {
+        if self.remaining.is_empty() {
+            self.remaining.clone_from(&self.all);
+            self.remaining.shuffle(&mut rand::rng());
+            let previous = self.last.as_deref().or(current);
+            let len = self.remaining.len();
+            if len > 1 && self.remaining.last().map(PathBuf::as_path) == previous {
+                self.remaining.swap(0, len - 1);
+            }
+        }
+        self.remaining
+            .last()
+            .map(PathBuf::as_path)
+            .ok_or_else(|| "no JPEG or PNG images found in the directory".to_owned())
+    }
+
+    fn selected(&mut self) {
+        self.last = self.remaining.pop();
+    }
 }
 
 enum Pending {
@@ -54,7 +100,16 @@ impl ZellijPlugin for State {
 
     fn update(&mut self, event: Event) -> bool {
         match event {
-            Event::HostFolderChanged(path) if path == self.directory => {
+            Event::HostFolderChanged(path) if path == self.directory && !self.ready => {
+                match image_files(Path::new("/host"), &self.directory) {
+                    Ok(images) => self.images = ImageShuffle::new(images),
+                    Err(error) => {
+                        self.failed = true;
+                        self.pending.clear();
+                        self.report_error(&error);
+                        return false;
+                    },
+                }
                 self.ready = true;
                 while let Some(action) = self.pending.pop_front() {
                     let result = match action {
@@ -137,6 +192,7 @@ impl State {
         match read_saved_background(Path::new("/host"))? {
             Some(saved) => {
                 apply_saved_background(&saved)?;
+                self.images.restored(Path::new(&saved.image.path));
                 Ok(())
             },
             None => self.try_switch(),
@@ -145,14 +201,15 @@ impl State {
 
     fn try_switch(&mut self) -> Result<(), String> {
         let mut image = current_background()?;
-        let candidates = image_files(Path::new("/host"), &self.directory)?;
         let current = (!image.path.is_empty()).then(|| Path::new(&image.path));
-        let selected = choose_image(&candidates, current)?;
+        let selected = self.images.next(current)?;
         image.path = selected
             .to_str()
             .ok_or("selected image path is not valid UTF-8")?
             .to_owned();
-        self.save_and_apply(image)
+        self.save_and_apply(image)?;
+        self.images.selected();
+        Ok(())
     }
 
     fn clear(&self) -> Result<(), String> {
@@ -425,18 +482,6 @@ fn image_files(mounted_directory: &Path, directory: &Path) -> Result<Vec<PathBuf
     Ok(images)
 }
 
-fn choose_image<'a>(images: &'a [PathBuf], current: Option<&Path>) -> Result<&'a Path, String> {
-    let candidates: Vec<&Path> = images
-        .iter()
-        .map(PathBuf::as_path)
-        .filter(|path| images.len() == 1 || Some(*path) != current)
-        .collect();
-    if candidates.is_empty() {
-        return Err("no JPEG or PNG images found in the directory".to_owned());
-    }
-    Ok(candidates[rand::rng().random_range(0..candidates.len())])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -468,19 +513,64 @@ mod tests {
     }
 
     #[test]
-    fn chooses_another_image_when_possible() {
-        let images = [PathBuf::from("/a.jpg"), PathBuf::from("/b.jpg")];
-        for _ in 0..10 {
-            assert_eq!(
-                choose_image(&images, Some(Path::new("/a.jpg"))).unwrap(),
-                Path::new("/b.jpg")
-            );
+    fn shuffled_cycles_have_no_repeats_and_do_not_repeat_at_boundaries() {
+        use std::collections::BTreeSet;
+        let images: Vec<PathBuf> = ["/a.jpg", "/b.jpg", "/c.jpg", "/d.png"]
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        let mut shuffle = ImageShuffle::new(images.clone());
+        let mut previous = None;
+        for _ in 0..20 {
+            let mut seen = BTreeSet::new();
+            for _ in 0..images.len() {
+                let selected = shuffle.next(None).unwrap().to_path_buf();
+                assert_ne!(previous.as_ref(), Some(&selected));
+                assert!(seen.insert(selected.clone()));
+                assert_eq!(shuffle.next(None).unwrap(), selected);
+                shuffle.selected();
+                previous = Some(selected);
+            }
+            assert_eq!(seen, images.iter().cloned().collect());
         }
-        assert_eq!(
-            choose_image(&images[..1], Some(Path::new("/a.jpg"))).unwrap(),
-            Path::new("/a.jpg")
+    }
+
+    #[test]
+    fn restored_image_counts_towards_first_cycle() {
+        let mut shuffle = ImageShuffle::new(
+            ["/a.jpg", "/b.jpg", "/c.png"]
+                .into_iter()
+                .map(PathBuf::from)
+                .collect(),
         );
-        assert!(choose_image(&[], None).is_err());
+        shuffle.restored(Path::new("/a.jpg"));
+        let first = shuffle
+            .next(Some(Path::new("/a.jpg")))
+            .unwrap()
+            .to_path_buf();
+        assert_ne!(first, Path::new("/a.jpg"));
+        shuffle.selected();
+        let second = shuffle.next(None).unwrap().to_path_buf();
+        assert_ne!(second, Path::new("/a.jpg"));
+        assert_ne!(first, second);
+        shuffle.selected();
+        assert_ne!(shuffle.next(None).unwrap(), second);
+    }
+
+    #[test]
+    fn shuffle_handles_empty_single_and_external_current_images() {
+        assert!(ImageShuffle::default().next(None).is_err());
+        let mut single = ImageShuffle::new(vec![PathBuf::from("/a.jpg")]);
+        for _ in 0..3 {
+            assert_eq!(
+                single.next(Some(Path::new("/a.jpg"))).unwrap(),
+                Path::new("/a.jpg")
+            );
+            single.selected();
+        }
+        let mut shuffle = ImageShuffle::new(vec![PathBuf::from("/a.jpg"), PathBuf::from("/b.jpg")]);
+        shuffle.restored(Path::new("/other.jpg"));
+        assert!(shuffle.next(Some(Path::new("/other.jpg"))).is_ok());
     }
 
     #[test]
