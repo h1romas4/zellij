@@ -2,6 +2,7 @@ use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use glam::{Mat3, Mat4, Vec3};
+use rand::{rngs::StdRng, RngExt, SeedableRng};
 
 const MAX_MODEL_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_VERTICES: usize = 1_000_000;
@@ -153,12 +154,101 @@ fn append_node(
     Ok(())
 }
 
-pub fn pose(seconds: f32, viewport: (u32, u32)) -> (f32, f32, f32, f32) {
+enum Movement {
+    Swimming { duration: f32 },
+    Resting { duration: f32, spin: bool },
+}
+
+pub struct Motion {
+    rng: StdRng,
+    movement: Movement,
+    elapsed: f32,
+    swim_time: f32,
+}
+
+impl Motion {
+    pub fn new() -> Self {
+        Self::with_rng(StdRng::from_rng(&mut rand::rng()))
+    }
+
+    fn with_rng(mut rng: StdRng) -> Self {
+        let duration = rng.random_range(9.0..16.0);
+        Self {
+            rng,
+            movement: Movement::Swimming { duration },
+            elapsed: 0.0,
+            swim_time: 0.0,
+        }
+    }
+
+    pub fn advance(&mut self, mut delta: f32) {
+        while delta > 0.0 {
+            let duration = match self.movement {
+                Movement::Swimming { duration } | Movement::Resting { duration, .. } => duration,
+            };
+            let remaining = duration - self.elapsed;
+            if delta < remaining {
+                self.elapsed += delta;
+                break;
+            }
+            delta -= remaining;
+            self.elapsed = 0.0;
+            self.movement = match self.movement {
+                Movement::Swimming { duration } => {
+                    self.swim_time += duration - 1.0;
+                    Movement::Resting {
+                        duration: self.rng.random_range(4.0..7.0),
+                        spin: self.rng.random_range(0..2) == 0,
+                    }
+                },
+                Movement::Resting { .. } => Movement::Swimming {
+                    duration: self.rng.random_range(9.0..16.0),
+                },
+            };
+        }
+    }
+
+    pub fn pose(&self, seconds: f32, viewport: (u32, u32)) -> (f32, f32, f32, f32, f32) {
+        let (swim_time, roll) = match self.movement {
+            Movement::Swimming { duration } => (
+                self.swim_time + swimming_progress(self.elapsed, duration),
+                0.0,
+            ),
+            Movement::Resting { spin, .. } => {
+                let progress = ((self.elapsed - 0.5) / 3.0).clamp(0.0, 1.0);
+                let eased = progress * progress * (3.0 - 2.0 * progress);
+                let roll = if spin {
+                    eased * std::f32::consts::TAU * 2.0
+                } else {
+                    0.0
+                };
+                (self.swim_time, roll)
+            },
+        };
+        let (x, y, size, angle) = pose(swim_time, seconds, viewport);
+        (x, y, size, angle, roll)
+    }
+}
+
+fn swimming_progress(elapsed: f32, duration: f32) -> f32 {
+    fn acceleration(t: f32) -> f32 {
+        0.5 * (t - (std::f32::consts::PI * t).sin() / std::f32::consts::PI)
+    }
+    if elapsed < 1.0 {
+        acceleration(elapsed)
+    } else if elapsed > duration - 1.0 {
+        duration - 1.0 - acceleration(duration - elapsed)
+    } else {
+        elapsed - 0.5
+    }
+}
+
+fn pose(swim_time: f32, seconds: f32, viewport: (u32, u32)) -> (f32, f32, f32, f32) {
     let size = (viewport.0.min(viewport.1) as f32 * 0.3)
         .clamp(32.0, 220.0)
         .min(viewport.0.min(viewport.1) as f32);
-    let x = (viewport.0 as f32 - size) * (0.5 + 0.4 * (seconds * 0.18).sin());
-    let y = (viewport.1 as f32 - size) * (0.5 + 0.3 * (seconds * 0.23).sin());
+    let x = (viewport.0 as f32 - size) * (0.5 + 0.4 * (swim_time * 0.18).sin());
+    let y = (viewport.1 as f32 - size) * (0.5 + 0.3 * (swim_time * 0.23).sin());
     (x, y, size, (seconds * 0.7).sin() * 0.45)
 }
 
@@ -192,13 +282,61 @@ mod tests {
 
     #[test]
     fn pose_stays_in_the_viewport_and_moves() {
-        let initial = pose(0.0, (800, 600));
-        let later = pose(3.0, (800, 600));
+        let initial = pose(0.0, 0.0, (800, 600));
+        let later = pose(3.0, 3.0, (800, 600));
         assert_ne!(initial, later);
         for step in 0..1000 {
-            let (x, y, size, _) = pose(step as f32, (800, 600));
+            let (x, y, size, _) = pose(step as f32, step as f32, (800, 600));
             assert!(x >= 0.0 && y >= 0.0 && x + size <= 800.0 && y + size <= 600.0);
         }
+    }
+
+    #[test]
+    fn movement_pauses_spins_and_resumes_without_position_jumps() {
+        let mut motion = Motion::with_rng(StdRng::seed_from_u64(42));
+        motion.movement = Movement::Swimming { duration: 10.0 };
+        motion.advance(9.984375);
+        let before = motion.pose(9.984375, (800, 600));
+        motion.advance(0.015625);
+        assert!(matches!(motion.movement, Movement::Resting { .. }));
+        let stopped = motion.pose(10.0, (800, 600));
+        assert!((before.0 - stopped.0).abs() < 0.01);
+        assert!((before.1 - stopped.1).abs() < 0.01);
+
+        motion.movement = Movement::Resting {
+            duration: 4.0,
+            spin: true,
+        };
+        motion.advance(2.0);
+        let spinning = motion.pose(12.0, (800, 600));
+        assert_eq!((stopped.0, stopped.1), (spinning.0, spinning.1));
+        assert_ne!(stopped.3, spinning.3);
+        assert!((spinning.4 - std::f32::consts::TAU).abs() < 0.0001);
+        motion.advance(1.5);
+        let spun = motion.pose(13.5, (800, 600));
+        assert!((spun.4 - 2.0 * std::f32::consts::TAU).abs() < 0.0001);
+        motion.advance(0.5);
+        let resumed = motion.pose(14.0, (800, 600));
+        assert_eq!((stopped.0, stopped.1), (resumed.0, resumed.1));
+        assert_eq!(resumed.4, 0.0);
+        motion.advance(1.0);
+        let moving = motion.pose(15.0, (800, 600));
+        assert_ne!((resumed.0, resumed.1), (moving.0, moving.1));
+    }
+
+    #[test]
+    fn resting_without_spin_keeps_the_position_and_upright_orientation() {
+        let mut motion = Motion::with_rng(StdRng::seed_from_u64(7));
+        motion.movement = Movement::Resting {
+            duration: 5.0,
+            spin: false,
+        };
+        let initial = motion.pose(0.0, (800, 600));
+        motion.advance(3.0);
+        let later = motion.pose(3.0, (800, 600));
+        assert_eq!((initial.0, initial.1), (later.0, later.1));
+        assert_eq!(later.4, 0.0);
+        assert_ne!(initial.3, later.3);
     }
 
     #[test]

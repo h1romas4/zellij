@@ -759,7 +759,8 @@ web_client {
 //
 //     // Optional animated 3D mascot behind the text and above the background
 //     // image. Use an absolute local path to a GLB with untextured, opaque
-//     // triangle meshes and normals. Remove this setting or use "" to disable.
+//     // triangle meshes and normals. It swims, pauses and occasionally spins.
+//     // Remove this setting or use "" to disable.
 //     background_mascot "/home/user/Pictures/mascot.glb"
 //
 //     // Font family to render with, resolved through the system's font

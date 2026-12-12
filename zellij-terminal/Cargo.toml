@@ -20,6 +20,7 @@ clap = { workspace = true }
 glow = { workspace = true }
 gltf = { version = "1.4", default-features = false, features = ["utils"] }
 glam = "0.30"
+rand = { workspace = true }
 glutin = { workspace = true }
 glutin-winit = { workspace = true }
 libloading = { workspace = true }
