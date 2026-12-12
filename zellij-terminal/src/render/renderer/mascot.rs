@@ -13,6 +13,7 @@ in vec3 a_position;
 in vec3 a_normal;
 in vec3 a_color;
 uniform float u_angle;
+uniform float u_pitch;
 out vec3 v_color;
 void main() {
     float c = cos(u_angle), s = sin(u_angle);
@@ -20,6 +21,9 @@ void main() {
                   -s*a_position.x + c*a_position.z);
     vec3 n = normalize(vec3(c*a_normal.x + s*a_normal.z, a_normal.y,
                             -s*a_normal.x + c*a_normal.z));
+    float cp = cos(u_pitch), sp = sin(u_pitch);
+    p = vec3(p.x, cp*p.y - sp*p.z, sp*p.y + cp*p.z);
+    n = vec3(n.x, cp*n.y - sp*n.z, sp*n.y + cp*n.z);
     float light = 0.65 + 0.35 * max(dot(n, normalize(vec3(-0.3, 0.6, 1.0))), 0.0);
     v_color = pow(max(a_color * light, vec3(0.0)), vec3(1.0 / 2.2));
     gl_Position = vec4(p.xy, -p.z * 0.4, 1.0);
@@ -29,7 +33,7 @@ void main() {
 const MODEL_FRAGMENT: &str = r#"
 in vec3 v_color;
 out vec4 o_color;
-void main() { o_color = vec4(v_color, 0.7); }
+void main() { o_color = vec4(v_color, 1.0); }
 "#;
 
 const TARGET_SIZE: i32 = 256;
@@ -89,6 +93,7 @@ pub(super) struct Mascot {
     texture: glow::Texture,
     composite: Pass,
     angle: Option<glow::UniformLocation>,
+    pitch: Option<glow::UniformLocation>,
     count: i32,
     started: Instant,
     last_frame: Instant,
@@ -204,6 +209,7 @@ impl Mascot {
             texture,
             composite,
             angle: gl.get_uniform_location(program, "u_angle"),
+            pitch: gl.get_uniform_location(program, "u_pitch"),
             count: (model.vertices.len() / 9) as i32,
             started: Instant::now(),
             last_frame: Instant::now(),
@@ -257,7 +263,7 @@ impl Renderer {
                 .min(0.25),
         );
         mascot.last_frame = now;
-        let (x, y, size, angle, roll) = mascot
+        let (x, y, size, angle, roll, pitch) = mascot
             .motion
             .pose(now.duration_since(mascot.started).as_secs_f32(), target);
         let previous = self.gl.get_parameter_framebuffer(glow::FRAMEBUFFER_BINDING);
@@ -271,6 +277,7 @@ impl Renderer {
         self.gl.disable(glow::BLEND);
         self.gl.use_program(Some(mascot.program));
         self.gl.uniform_1_f32(mascot.angle.as_ref(), angle);
+        self.gl.uniform_1_f32(mascot.pitch.as_ref(), pitch);
         self.gl.bind_vertex_array(Some(mascot.vao));
         self.gl.draw_arrays(glow::TRIANGLES, 0, mascot.count);
         self.gl.disable(glow::DEPTH_TEST);
@@ -279,12 +286,16 @@ impl Renderer {
         self.gl.viewport(0, 0, target.0 as i32, target.1 as i32);
         let mut vertices = Vec::with_capacity(42);
         let center = (x + size * 0.5, y + size * 0.5);
+        let brightness = self
+            .background_config
+            .as_ref()
+            .map_or(1.0, |config| config.brightness);
         for ((px, py), (u, v)) in quad_corners(x, y, x + size, y + size)
             .into_iter()
             .zip(quad_corners(0.0, 1.0, 1.0, 0.0))
         {
             let (px, py) = rotate_clockwise((px, py), center, roll);
-            vertices.extend_from_slice(&[px, py, u, v, 1.0, 1.0, 1.0]);
+            vertices.extend_from_slice(&[px, py, u, v, brightness, brightness, brightness]);
         }
         self.gl.active_texture(glow::TEXTURE0);
         self.gl.bind_texture(glow::TEXTURE_2D, Some(mascot.texture));

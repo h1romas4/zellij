@@ -17,6 +17,9 @@ impl Renderer {
         let Some(config) = config else {
             return false;
         };
+        if config.path.is_empty() {
+            return false;
+        }
         let result = crate::render::background::load(&config.path)
             .and_then(|image| self.upload_background(&image));
         match result {

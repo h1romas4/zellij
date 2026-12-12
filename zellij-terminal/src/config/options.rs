@@ -101,10 +101,7 @@ fn named_family(family: &Option<String>) -> Option<String> {
 pub fn resolve(settings: &Settings, mode: Option<HostTerminalThemeMode>) -> Options {
     let section = &settings.section;
     Options {
-        background_image: section
-            .background_image
-            .clone()
-            .filter(|image| !image.path.is_empty()),
+        background_image: section.background_image.clone(),
         background_mascot: section
             .background_mascot
             .clone()
@@ -544,6 +541,25 @@ mod tests {
         );
         assert_eq!(reenabled.background_mascot, enabled.background_mascot);
         assert!(Change::between(&disabled, &reenabled).needs_redraw());
+    }
+
+    #[test]
+    fn empty_background_keeps_brightness_and_requests_redraw_on_change() {
+        let initial = resolve(&settings(TerminalConfig::default()), None);
+        let mut image = BackgroundImage::new("");
+        image.brightness = 0.5;
+        let dimmed = resolve(
+            &settings(TerminalConfig {
+                background_image: Some(image),
+                ..TerminalConfig::default()
+            }),
+            None,
+        );
+        assert_eq!(dimmed.background_image.as_ref().unwrap().brightness, 0.5);
+        assert!(Change::between(&initial, &dimmed).needs_redraw());
+        let mut brighter = dimmed.clone();
+        brighter.background_image.as_mut().unwrap().brightness = 0.8;
+        assert!(Change::between(&dimmed, &brighter).needs_redraw());
     }
 
     fn styling(base: PaletteColor, background: PaletteColor) -> Styling {

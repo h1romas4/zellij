@@ -208,7 +208,7 @@ impl Motion {
         }
     }
 
-    pub fn pose(&self, seconds: f32, viewport: (u32, u32)) -> (f32, f32, f32, f32, f32) {
+    pub fn pose(&self, seconds: f32, viewport: (u32, u32)) -> (f32, f32, f32, f32, f32, f32) {
         let (swim_time, roll) = match self.movement {
             Movement::Swimming { duration } => (
                 self.swim_time + swimming_progress(self.elapsed, duration),
@@ -226,7 +226,8 @@ impl Motion {
             },
         };
         let (x, y, size, angle) = pose(swim_time, seconds, viewport);
-        (x, y, size, angle, roll)
+        let pitch = (seconds * 0.53).sin() * 0.12;
+        (x, y, size, angle, roll, pitch)
     }
 }
 
@@ -337,6 +338,22 @@ mod tests {
         assert_eq!((initial.0, initial.1), (later.0, later.1));
         assert_eq!(later.4, 0.0);
         assert_ne!(initial.3, later.3);
+    }
+
+    #[test]
+    fn pitch_gently_oscillates_independently_of_the_swimming_motion() {
+        let mut motion = Motion::with_rng(StdRng::seed_from_u64(7));
+        motion.movement = Movement::Resting {
+            duration: 5.0,
+            spin: false,
+        };
+        let viewport = (800, 600);
+        let up = motion.pose(std::f32::consts::FRAC_PI_2 / 0.53, viewport);
+        let down = motion.pose(3.0 * std::f32::consts::FRAC_PI_2 / 0.53, viewport);
+        assert!((up.5 - 0.12).abs() < 0.0001);
+        assert!((down.5 + 0.12).abs() < 0.0001);
+        assert_eq!((up.0, up.1, up.4), (down.0, down.1, down.4));
+        assert_ne!(up.3, down.3);
     }
 
     #[test]

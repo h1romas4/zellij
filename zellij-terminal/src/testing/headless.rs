@@ -1521,14 +1521,15 @@ mod tests {
         image::RgbaImage::from_pixel(2, 2, image::Rgba([70, 90, 110, 255]))
             .save(&background)
             .unwrap();
-        assert!(gpu.get().renderer.set_background(Some(&BackgroundImage {
+        let mut background_config = BackgroundImage {
             path: background.to_str().unwrap().to_owned(),
             fit: BackgroundImageFit::Cover,
             horizontal_align: BackgroundImageHorizontalAlign::Center,
             vertical_align: BackgroundImageVerticalAlign::Middle,
             opacity: 1.0,
             brightness: 1.0,
-        })));
+        };
+        assert!(gpu.get().renderer.set_background(Some(&background_config)));
 
         let state = see_through_state();
         let mut cache = GlyphCache::new(FontStack::embedded(DEFAULT_FONT_SIZE).unwrap());
@@ -1557,10 +1558,55 @@ mod tests {
                 .render_retained(&retained, cache.atlases())
                 .unwrap();
             assert_ne!(rendered.pixels, baseline.pixels, "mascot must be visible");
+            assert!(
+                rendered
+                    .pixels
+                    .chunks_exact(4)
+                    .zip(baseline.pixels.chunks_exact(4))
+                    .any(|(pixel, original)| pixel != original
+                        && pixel[0] > 100
+                        && pixel[1] <= 2
+                        && pixel[2] <= 2),
+                "the red mascot must be opaque over the background"
+            );
             for (x, y) in [at.image, at.glyph, at.explicit_background, at.cursor] {
                 assert_eq!(rendered.pixel(x, y), baseline.pixel(x, y));
             }
         }
+        let normal = gpu
+            .get()
+            .render_retained(&retained, cache.atlases())
+            .unwrap();
+        background_config.brightness = 0.5;
+        assert!(gpu.get().renderer.set_background(Some(&background_config)));
+        let dimmed = gpu
+            .get()
+            .render_retained(&retained, cache.atlases())
+            .unwrap();
+        let mut cleared_background = BackgroundImage::new("");
+        cleared_background.brightness = 0.0;
+        assert!(!gpu.get().renderer.set_background(Some(&cleared_background)));
+        let dark = gpu
+            .get()
+            .render_retained(&retained, cache.atlases())
+            .unwrap();
+        assert!(
+            normal
+                .pixels
+                .chunks_exact(4)
+                .zip(dimmed.pixels.chunks_exact(4))
+                .zip(dark.pixels.chunks_exact(4))
+                .any(|((full, half), black)| full[0] > 100
+                    && full[1] <= 2
+                    && full[2] <= 2
+                    && half[0].abs_diff(full[0] / 2) <= 2
+                    && half[1] <= 2
+                    && half[2] <= 2
+                    && black == [0, 0, 0, 255]),
+            "background brightness should dim the opaque mascot with or without an image"
+        );
+        background_config.brightness = 1.0;
+        assert!(gpu.get().renderer.set_background(Some(&background_config)));
         if let Some(real_path) = std::env::var_os("ZELLIJ_TEST_MASCOT") {
             assert!(gpu.get().renderer.set_mascot(real_path.to_str()));
             let rendered = gpu
