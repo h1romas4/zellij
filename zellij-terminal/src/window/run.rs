@@ -344,6 +344,7 @@ impl Rendering {
             timing: Timing {
                 blink: BlinkPhase::On,
                 blink_since: Instant::now(),
+                mascot_frame: Instant::now(),
                 pacer: Pacer::new(None),
                 display_checked: Instant::now(),
             },

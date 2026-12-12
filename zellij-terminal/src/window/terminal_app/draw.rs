@@ -100,7 +100,10 @@ impl App {
         let background = surfaces
             .renderer
             .set_background(self.options.background_image.as_ref());
-        self.retained.set_background_image(background);
+        let mascot = surfaces
+            .renderer
+            .set_mascot(self.options.background_mascot.as_deref());
+        self.retained.set_background_image(background || mascot);
         let now = Instant::now();
         self.retained
             .set_held_out(self.scroll.held_out(&self.state));

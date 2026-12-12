@@ -18,6 +18,8 @@ chrono = { workspace = true }
 base64 = { version = "0.22", default-features = false, features = ["std"] }
 clap = { workspace = true }
 glow = { workspace = true }
+gltf = { version = "1.4", default-features = false, features = ["utils"] }
+glam = "0.30"
 glutin = { workspace = true }
 glutin-winit = { workspace = true }
 libloading = { workspace = true }

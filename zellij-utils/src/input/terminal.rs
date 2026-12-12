@@ -653,6 +653,8 @@ impl TerminalSettings {
 pub struct TerminalConfig {
     #[serde(default)]
     pub background_image: Option<BackgroundImage>,
+    #[serde(default)]
+    pub background_mascot: Option<String>,
     pub font: Option<String>,
     pub font_bold: Option<String>,
     pub font_italic: Option<String>,
@@ -715,6 +717,20 @@ impl TerminalConfig {
 
         if let Some(background_image) = kdl_get_child!(kdl, "background_image") {
             window.background_image = Some(BackgroundImage::from_kdl(background_image)?);
+        }
+        if let Some(node) = kdl_get_child!(kdl, "background_mascot") {
+            let path = node
+                .entries()
+                .first()
+                .and_then(|entry| entry.value().as_string())
+                .ok_or_else(|| {
+                    ConfigError::new_kdl_error(
+                        "background_mascot must be a string".to_owned(),
+                        node.span().offset(),
+                        node.span().len(),
+                    )
+                })?;
+            window.background_mascot = Some(path.to_owned());
         }
         for (name, field) in [
             ("font", &mut window.font),
@@ -887,6 +903,11 @@ impl TerminalConfig {
 
         if let Some(background_image) = &self.background_image {
             children.nodes_mut().push(background_image.to_kdl());
+        }
+        if let Some(background_mascot) = &self.background_mascot {
+            let mut mascot = KdlNode::new("background_mascot");
+            mascot.push(background_mascot.clone());
+            children.nodes_mut().push(mascot);
         }
         for (name, font) in [
             ("font", &self.font),
@@ -1113,6 +1134,7 @@ impl TerminalConfig {
     pub fn merge(&self, other: TerminalConfig) -> Self {
         let mut merged = self.clone();
         merged.background_image = other.background_image.or(merged.background_image);
+        merged.background_mascot = other.background_mascot.or(merged.background_mascot);
         merged.font = other.font.or(merged.font);
         merged.font_bold = other.font_bold.or(merged.font_bold);
         merged.font_italic = other.font_italic.or(merged.font_italic);
@@ -1536,6 +1558,26 @@ mod tests {
                 value
             );
         }
+    }
+
+    #[test]
+    fn background_mascot_round_trips_and_can_be_cleared() {
+        let configured = section("terminal {\n background_mascot \"/tmp/model.glb\"\n}").unwrap();
+        assert_eq!(
+            configured.background_mascot.as_deref(),
+            Some("/tmp/model.glb")
+        );
+        assert_eq!(
+            section(&configured.to_kdl().unwrap().to_string()).unwrap(),
+            configured
+        );
+        let cleared = section("terminal {\n background_mascot \"\"\n}").unwrap();
+        assert_eq!(
+            configured.merge(cleared).background_mascot.as_deref(),
+            Some("")
+        );
+        assert!(section("terminal {\n background_mascot 123\n}").is_err());
+        assert!(section("terminal {\n background_mascot\n}").is_err());
     }
     use crate::data::{BareKey, KeyModifier};
 

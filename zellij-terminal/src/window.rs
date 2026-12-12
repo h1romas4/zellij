@@ -281,6 +281,7 @@ struct Mouse {
 struct Timing {
     blink: BlinkPhase,
     blink_since: Instant,
+    mascot_frame: Instant,
     pacer: Pacer,
     display_checked: Instant,
 }
@@ -523,6 +524,18 @@ impl App {
             self.schedule_draw();
         }
         let mut deadline = blinks.then(|| self.blink_deadline());
+        let mascot_active = self.surfaces.as_ref().is_some_and(|surfaces| {
+            surfaces.renderer.mascot_active() && surfaces.window.is_minimized() != Some(true)
+        });
+        if mascot_active {
+            if now >= self.timing.mascot_frame {
+                self.schedule_draw();
+                self.timing.mascot_frame = now + std::time::Duration::from_millis(33);
+            }
+            deadline = Some(deadline.map_or(self.timing.mascot_frame, |other| {
+                other.min(self.timing.mascot_frame)
+            }));
+        }
         if let Some(glide) = gliding {
             deadline = Some(deadline.map_or(glide, |other| other.min(glide)));
         }

@@ -1506,6 +1506,88 @@ mod tests {
     }
 
     #[test]
+    fn background_mascot_is_behind_terminal_content_and_preserves_images() {
+        use zellij_utils::input::terminal::{
+            BackgroundImage, BackgroundImageFit, BackgroundImageHorizontalAlign,
+            BackgroundImageVerticalAlign,
+        };
+        let Some(mut gpu) = Headless::exclusive() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mascot.glb");
+        std::fs::write(&path, crate::render::mascot::test_model()).unwrap();
+        let background = dir.path().join("background.png");
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([70, 90, 110, 255]))
+            .save(&background)
+            .unwrap();
+        assert!(gpu.get().renderer.set_background(Some(&BackgroundImage {
+            path: background.to_str().unwrap().to_owned(),
+            fit: BackgroundImageFit::Cover,
+            horizontal_align: BackgroundImageHorizontalAlign::Center,
+            vertical_align: BackgroundImageVerticalAlign::Middle,
+            opacity: 1.0,
+            brightness: 1.0,
+        })));
+
+        let state = see_through_state();
+        let mut cache = GlyphCache::new(FontStack::embedded(DEFAULT_FONT_SIZE).unwrap());
+        let mut retained = crate::render::retained::RetainedScene::new();
+        retained.set_background_image(true);
+        retained.refresh(
+            SceneInputs {
+                state: &state,
+                phase: scene::BlinkPhase::On,
+                paints: &see_through_paints(),
+                cursor: scene::CursorOptions::default(),
+                hovered_link: None,
+                preedit: None,
+            },
+            &mut cache,
+        );
+        let at = probes(cache.metrics());
+        let baseline = gpu
+            .get()
+            .render_retained(&retained, cache.atlases())
+            .unwrap();
+        assert!(gpu.get().renderer.set_mascot(path.to_str()));
+        for _ in 0..2 {
+            let rendered = gpu
+                .get()
+                .render_retained(&retained, cache.atlases())
+                .unwrap();
+            assert_ne!(rendered.pixels, baseline.pixels, "mascot must be visible");
+            for (x, y) in [at.image, at.glyph, at.explicit_background, at.cursor] {
+                assert_eq!(rendered.pixel(x, y), baseline.pixel(x, y));
+            }
+        }
+        if let Some(real_path) = std::env::var_os("ZELLIJ_TEST_MASCOT") {
+            assert!(gpu.get().renderer.set_mascot(real_path.to_str()));
+            let rendered = gpu
+                .get()
+                .render_retained(&retained, cache.atlases())
+                .unwrap();
+            assert_ne!(
+                rendered.pixels, baseline.pixels,
+                "real mascot must be visible"
+            );
+            assert_eq!(
+                rendered.pixel(at.image.0, at.image.1),
+                baseline.pixel(at.image.0, at.image.1)
+            );
+        }
+        assert!(!gpu.get().renderer.set_mascot(None));
+        assert_eq!(
+            gpu.get()
+                .render_retained(&retained, cache.atlases())
+                .unwrap()
+                .pixels,
+            baseline.pixels
+        );
+        assert!(!gpu.get().renderer.set_background(None));
+    }
+
+    #[test]
     fn a_see_through_background_lets_only_the_default_background_through() {
         let Some(mut gpu) = Headless::exclusive() else {
             return;
