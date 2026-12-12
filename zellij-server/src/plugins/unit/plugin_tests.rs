@@ -39,8 +39,10 @@ fn background_switcher_saves_and_restores_without_changing_config_file() {
     let images = tempdir().unwrap();
     let first = images.path().join("first.jpg");
     let second = images.path().join("second.png");
+    let third = images.path().join("third.jpg");
     std::fs::write(&first, []).unwrap();
     std::fs::write(&second, []).unwrap();
+    std::fs::write(&third, []).unwrap();
     let configuration = BTreeMap::from([(
         "directory".to_owned(),
         images.path().to_str().unwrap().to_owned(),
@@ -72,14 +74,22 @@ fn background_switcher_saves_and_restores_without_changing_config_file() {
         |current: &str, response_channel: crossbeam::channel::Sender<ConfigSnapshot>| {
             response_channel
                 .send(ConfigSnapshot {
-                    settings: vec![ConfigSettingState {
-                        key: SettingKey::TerminalBackgroundImage,
-                        saved_value: None,
-                        current_value: Some(format!(
-                            "background_image \"{current}\" fit=\"contain\" opacity=0.5"
-                        )),
-                        set_in_file: true,
-                    }],
+                    settings: vec![
+                        ConfigSettingState {
+                            key: SettingKey::TerminalBackgroundImage,
+                            saved_value: None,
+                            current_value: Some(format!(
+                                "background_image \"{current}\" fit=\"contain\" opacity=0.5"
+                            )),
+                            set_in_file: true,
+                        },
+                        ConfigSettingState {
+                            key: SettingKey::TerminalBackgroundMascotEnabled,
+                            saved_value: None,
+                            current_value: Some("true".to_owned()),
+                            set_in_file: false,
+                        },
+                    ],
                     ..Default::default()
                 })
                 .unwrap();
@@ -128,7 +138,9 @@ fn background_switcher_saves_and_restores_without_changing_config_file() {
         image.path
     };
     let initial = receive_switch("");
-    assert!(initial == first.to_str().unwrap() || initial == second.to_str().unwrap());
+    assert!([&first, &second, &third]
+        .iter()
+        .any(|image| image.to_str() == Some(&initial)));
     let saved = || {
         Config::from_kdl(
             &std::fs::read_to_string(images.path().join(".zellij-background-switcher.kdl"))
@@ -160,13 +172,26 @@ fn background_switcher_saves_and_restores_without_changing_config_file() {
             })
             .unwrap();
     };
-    send_pipe("background-switcher");
-    let next = receive_switch(&initial);
-    if initial == first.to_str().unwrap() {
-        assert_eq!(next, second.to_str().unwrap());
-    } else {
-        assert_eq!(next, first.to_str().unwrap());
+    std::fs::write(images.path().join("added-later.png"), []).unwrap();
+    let mut previous = initial.clone();
+    let mut cycle = std::collections::BTreeSet::from([initial]);
+    for _ in 0..2 {
+        send_pipe("background-switcher");
+        let next = receive_switch(&previous);
+        assert!(cycle.insert(next.clone()), "image repeated within a cycle");
+        previous = next;
     }
+    assert_eq!(
+        cycle,
+        [&first, &second, &third]
+            .into_iter()
+            .map(|path| path.to_str().unwrap().to_owned())
+            .collect()
+    );
+    send_pipe("background-switcher");
+    let next = receive_switch(&previous);
+    assert_ne!(next, previous, "image repeated across cycles");
+    assert!(cycle.contains(&next), "post-start image was not scanned");
     send_pipe("clear");
     assert_eq!(receive_switch(&next), "");
     assert_eq!(saved().path, "");
@@ -208,6 +233,7 @@ fn background_switcher_saves_and_restores_without_changing_config_file() {
             "vertical".to_owned(),
             PromptValue::Choice("bottom".to_owned()),
         ),
+        ("mascot".to_owned(), PromptValue::Choice("on".to_owned())),
     ]);
     let cancelled = open_settings();
     assert_eq!(cancelled.plugin_id, plugin_id);

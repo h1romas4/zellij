@@ -5,8 +5,11 @@ alignment, opacity, brightness and mascot visibility when it loads. The first ti
 selects a random JPEG or PNG. It stores the background, including a cleared
 background, in `.zellij-background-switcher.kdl` inside the configured directory;
 the directory must be writable. It does not update the Zellij config file.
-At least two images are needed to guarantee a different image each time.
-Images in subdirectories and symbolic links are not followed.
+Images are scanned once when the plugin loads and shuffled; each image is shown
+once per cycle. The restored image counts as already shown in the first cycle.
+The order is reshuffled after each cycle, avoiding a repeat at its boundary.
+Restart the session to pick up directory changes. Images in subdirectories and
+symbolic links are not followed.
 
 Add these blocks to `config.kdl`, replacing the directory with an absolute path
 on the machine running both the session and the terminal window:
