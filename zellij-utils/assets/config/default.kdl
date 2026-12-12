@@ -762,6 +762,8 @@ web_client {
 //     // triangle meshes and normals. It swims, pauses and occasionally spins.
 //     // Remove this setting or use "" to disable.
 //     background_mascot "/home/user/Pictures/mascot.glb"
+//     // Hide the mascot without forgetting its model path (default: true).
+//     background_mascot_enabled true
 //
 //     // Font family to render with, resolved through the system's font
 //     // configuration. An unresolvable family falls back to the built-in font.

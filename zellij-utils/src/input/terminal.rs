@@ -655,6 +655,8 @@ pub struct TerminalConfig {
     pub background_image: Option<BackgroundImage>,
     #[serde(default)]
     pub background_mascot: Option<String>,
+    #[serde(default)]
+    pub background_mascot_enabled: Option<bool>,
     pub font: Option<String>,
     pub font_bold: Option<String>,
     pub font_italic: Option<String>,
@@ -731,6 +733,10 @@ impl TerminalConfig {
                     )
                 })?;
             window.background_mascot = Some(path.to_owned());
+        }
+        if let Some(node) = kdl_get_child!(kdl, "background_mascot_enabled") {
+            window.background_mascot_enabled =
+                Some(bool_from_kdl(node, "background_mascot_enabled")?);
         }
         for (name, field) in [
             ("font", &mut window.font),
@@ -1075,6 +1081,7 @@ impl TerminalConfig {
             children.nodes_mut().push(font_features_node);
         }
         for (name, value) in [
+            ("background_mascot_enabled", self.background_mascot_enabled),
             ("hide_pointer_while_typing", self.hide_pointer_while_typing),
             ("cursor_unfocused_hollow", self.cursor_unfocused_hollow),
             ("smooth_scrolling", self.smooth_scrolling),
@@ -1135,6 +1142,9 @@ impl TerminalConfig {
         let mut merged = self.clone();
         merged.background_image = other.background_image.or(merged.background_image);
         merged.background_mascot = other.background_mascot.or(merged.background_mascot);
+        merged.background_mascot_enabled = other
+            .background_mascot_enabled
+            .or(merged.background_mascot_enabled);
         merged.font = other.font.or(merged.font);
         merged.font_bold = other.font_bold.or(merged.font_bold);
         merged.font_italic = other.font_italic.or(merged.font_italic);
@@ -1578,6 +1588,30 @@ mod tests {
         );
         assert!(section("terminal {\n background_mascot 123\n}").is_err());
         assert!(section("terminal {\n background_mascot\n}").is_err());
+    }
+
+    #[test]
+    fn background_mascot_enabled_round_trips_and_preserves_the_path() {
+        let configured = section("terminal {\n background_mascot \"/tmp/model.glb\"\n}").unwrap();
+        let disabled =
+            configured.merge(section("terminal {\n background_mascot_enabled false\n}").unwrap());
+        assert_eq!(
+            disabled.background_mascot.as_deref(),
+            Some("/tmp/model.glb")
+        );
+        assert_eq!(disabled.background_mascot_enabled, Some(false));
+        assert_eq!(
+            section(&disabled.to_kdl().unwrap().to_string()).unwrap(),
+            disabled
+        );
+        assert_eq!(
+            disabled
+                .merge(section("terminal {\n background_mascot_enabled true\n}").unwrap())
+                .background_mascot_enabled,
+            Some(true)
+        );
+        assert!(section("terminal {\n background_mascot_enabled \"false\"\n}").is_err());
+        assert!(section("terminal {\n background_mascot_enabled\n}").is_err());
     }
     use crate::data::{BareKey, KeyModifier};
 

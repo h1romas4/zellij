@@ -108,7 +108,7 @@ pub fn resolve(settings: &Settings, mode: Option<HostTerminalThemeMode>) -> Opti
         background_mascot: section
             .background_mascot
             .clone()
-            .filter(|path| !path.is_empty()),
+            .filter(|path| !path.is_empty() && section.background_mascot_enabled != Some(false)),
         font: FontOptions {
             family: named_family(&section.font),
             bold_family: named_family(&section.font_bold),
@@ -518,6 +518,32 @@ mod tests {
             section,
             ..Settings::default()
         }
+    }
+
+    #[test]
+    fn mascot_can_be_toggled_without_losing_its_model_path() {
+        let configured = TerminalConfig {
+            background_mascot: Some("/tmp/model.glb".to_owned()),
+            ..TerminalConfig::default()
+        };
+        let enabled = resolve(&settings(configured.clone()), None);
+        assert_eq!(enabled.background_mascot.as_deref(), Some("/tmp/model.glb"));
+        let disabled_config = configured.merge(TerminalConfig {
+            background_mascot_enabled: Some(false),
+            ..TerminalConfig::default()
+        });
+        let disabled = resolve(&settings(disabled_config.clone()), None);
+        assert!(disabled.background_mascot.is_none());
+        assert!(Change::between(&enabled, &disabled).needs_redraw());
+        let reenabled = resolve(
+            &settings(disabled_config.merge(TerminalConfig {
+                background_mascot_enabled: Some(true),
+                ..TerminalConfig::default()
+            })),
+            None,
+        );
+        assert_eq!(reenabled.background_mascot, enabled.background_mascot);
+        assert!(Change::between(&disabled, &reenabled).needs_redraw());
     }
 
     fn styling(base: PaletteColor, background: PaletteColor) -> Styling {

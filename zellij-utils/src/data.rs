@@ -5820,6 +5820,8 @@ setting_keys! {
     AttentionBadgeColorQuiet => (AttentionBadgeColors, "quiet", false, Colour),
     AttentionBadgeColorNewOutput => (AttentionBadgeColors, "new_output", false, Colour),
     TerminalBackgroundImage => (Terminal, "background_image", false, Text),
+    TerminalBackgroundMascot => (Terminal, "background_mascot", false, Text),
+    TerminalBackgroundMascotEnabled => (Terminal, "background_mascot_enabled", false, Flag),
 }
 
 impl SettingKey {
