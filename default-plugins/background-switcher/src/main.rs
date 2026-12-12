@@ -20,6 +20,12 @@ enum Pending {
     Clear,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+struct SavedBackground {
+    image: BackgroundImage,
+    mascot_enabled: Option<bool>,
+}
+
 const STATE_FILE: &str = ".zellij-background-switcher.kdl";
 
 register_plugin!(State);
@@ -114,8 +120,10 @@ impl ZellijPlugin for State {
                 }
             },
             "settings" if !self.ready => self.report_error("directory is not available yet"),
-            "settings" if self.settings_prompt.is_none() => match current_background() {
-                Ok(image) => self.settings_prompt = Some(prompt(settings_dialog(&image))),
+            "settings" if self.settings_prompt.is_none() => match current_settings() {
+                Ok((image, mascot_enabled)) => {
+                    self.settings_prompt = Some(prompt(settings_dialog(&image, mascot_enabled)))
+                },
                 Err(error) => self.report_error(&error),
             },
             _ => {},
@@ -127,8 +135,8 @@ impl ZellijPlugin for State {
 impl State {
     fn restore(&mut self) -> Result<(), String> {
         match read_saved_background(Path::new("/host"))? {
-            Some(image) => {
-                set_terminal_background_image(Some(image), false);
+            Some(saved) => {
+                apply_saved_background(&saved)?;
                 Ok(())
             },
             None => self.try_switch(),
@@ -155,12 +163,17 @@ impl State {
 
     fn apply_settings(&self, values: &BTreeMap<String, PromptValue>) -> Result<(), String> {
         let mut image = current_background()?;
-        apply_form(&mut image, values)?;
-        self.save_and_apply(image)
+        let mascot_enabled = apply_form(&mut image, values)?;
+        let saved = SavedBackground {
+            image,
+            mascot_enabled: Some(mascot_enabled),
+        };
+        save_background(Path::new("/host"), &saved)?;
+        apply_saved_background(&saved)
     }
 
     fn save_and_apply(&self, image: BackgroundImage) -> Result<(), String> {
-        save_background(Path::new("/host"), &image)?;
+        save_image(Path::new("/host"), &image)?;
         set_terminal_background_image(Some(image), false);
         Ok(())
     }
@@ -171,7 +184,7 @@ impl State {
     }
 }
 
-fn read_saved_background(directory: &Path) -> Result<Option<BackgroundImage>, String> {
+fn read_saved_background(directory: &Path) -> Result<Option<SavedBackground>, String> {
     let path = directory.join(STATE_FILE);
     let contents = match std::fs::read_to_string(&path) {
         Ok(contents) => contents,
@@ -184,21 +197,46 @@ fn read_saved_background(directory: &Path) -> Result<Option<BackgroundImage>, St
     let terminal = document
         .get("terminal")
         .ok_or("saved background is missing terminal")?;
-    let image = TerminalConfig::from_kdl(terminal)
-        .map_err(|error| format!("invalid saved background: {error}"))?
+    let config = TerminalConfig::from_kdl(terminal)
+        .map_err(|error| format!("invalid saved background: {error}"))?;
+    let image = config
         .background_image
         .ok_or("saved background image is missing")?;
-    Ok(Some(image))
+    Ok(Some(SavedBackground {
+        image,
+        mascot_enabled: config.background_mascot_enabled,
+    }))
 }
 
-fn save_background(directory: &Path, image: &BackgroundImage) -> Result<(), String> {
-    let contents = TerminalConfig {
-        background_image: Some(image.clone()),
+fn saved_background_config(saved: &SavedBackground) -> Result<String, String> {
+    Ok(TerminalConfig {
+        background_image: Some(saved.image.clone()),
+        background_mascot_enabled: saved.mascot_enabled,
         ..TerminalConfig::default()
     }
     .to_kdl()
     .ok_or("cannot serialize background")?
-    .to_string();
+    .to_string())
+}
+
+fn apply_saved_background(saved: &SavedBackground) -> Result<(), String> {
+    reconfigure(saved_background_config(saved)?, false);
+    Ok(())
+}
+
+fn save_image(directory: &Path, image: &BackgroundImage) -> Result<(), String> {
+    let mascot_enabled = read_saved_background(directory)?.and_then(|saved| saved.mascot_enabled);
+    save_background(
+        directory,
+        &SavedBackground {
+            image: image.clone(),
+            mascot_enabled,
+        },
+    )
+}
+
+fn save_background(directory: &Path, saved: &SavedBackground) -> Result<(), String> {
+    let contents = saved_background_config(saved)?;
     let temp_path = directory.join(format!(".{STATE_FILE}.{:016x}.tmp", rand::random::<u64>()));
     let mut file = std::fs::OpenOptions::new()
         .write(true)
@@ -228,7 +266,26 @@ fn current_background() -> Result<BackgroundImage, String> {
     background_from_setting(setting.current_value.as_deref())
 }
 
-fn settings_dialog(image: &BackgroundImage) -> PromptRequest {
+fn current_settings() -> Result<(BackgroundImage, bool), String> {
+    let snapshot = read_config();
+    let image = snapshot
+        .setting(SettingKey::TerminalBackgroundImage)
+        .ok_or("could not read the current background configuration")?;
+    let mascot = snapshot
+        .setting(SettingKey::TerminalBackgroundMascotEnabled)
+        .ok_or("could not read the current mascot configuration")?;
+    let enabled = match mascot.current_value.as_deref() {
+        None | Some("true") => true,
+        Some("false") => false,
+        Some(_) => return Err("invalid current mascot configuration".to_owned()),
+    };
+    Ok((
+        background_from_setting(image.current_value.as_deref())?,
+        enabled,
+    ))
+}
+
+fn settings_dialog(image: &BackgroundImage, mascot_enabled: bool) -> PromptRequest {
     let fit = match image.fit {
         BackgroundImageFit::Cover => "cover",
         BackgroundImageFit::Contain => "contain",
@@ -257,9 +314,11 @@ fn settings_dialog(image: &BackgroundImage) -> PromptRequest {
             .default_value(horizontal),
         FormField::select("vertical", "Vertical", ["top", "middle", "bottom"])
             .default_value(vertical),
+        FormField::select("mascot", "Show mascot", ["on", "off"])
+            .default_value(if mascot_enabled { "on" } else { "off" }),
     ])
     .title("Background image")
-    .message("Changes are saved for the next session.")
+    .message("Changes are saved. Mascot requires a configured model path.")
     .buttons("Apply", "Cancel")
     .placement(PromptPlacement::Center)
     .capture_all_keys(true)
@@ -268,7 +327,7 @@ fn settings_dialog(image: &BackgroundImage) -> PromptRequest {
 fn apply_form(
     image: &mut BackgroundImage,
     values: &BTreeMap<String, PromptValue>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let decimal = |key| match values.get(key) {
         Some(PromptValue::Text(value)) => value
             .parse::<f64>()
@@ -301,12 +360,17 @@ fn apply_form(
         "bottom" => BackgroundImageVerticalAlign::Bottom,
         _ => return Err("invalid vertical alignment".to_owned()),
     };
+    let mascot_enabled = match choice("mascot")? {
+        "on" => true,
+        "off" => false,
+        _ => return Err("invalid mascot setting".to_owned()),
+    };
     image.opacity = opacity;
     image.brightness = brightness;
     image.fit = fit;
     image.horizontal_align = horizontal_align;
     image.vertical_align = vertical_align;
-    Ok(())
+    Ok(mascot_enabled)
 }
 
 fn background_from_setting(value: Option<&str>) -> Result<BackgroundImage, String> {
@@ -442,13 +506,14 @@ mod tests {
             ("fit".into(), PromptValue::Choice("contain".into())),
             ("horizontal".into(), PromptValue::Choice("right".into())),
             ("vertical".into(), PromptValue::Choice("top".into())),
+            ("mascot".into(), PromptValue::Choice("off".into())),
         ])
     }
 
     #[test]
     fn applies_form_to_current_image_without_changing_path() {
         let mut image = BackgroundImage::new("/new.jpg");
-        apply_form(&mut image, &form_values()).unwrap();
+        assert!(!apply_form(&mut image, &form_values()).unwrap());
         assert_eq!(image.path, "/new.jpg");
         assert_eq!(image.opacity, 0.35);
         assert_eq!(image.brightness, 1.0);
@@ -458,7 +523,7 @@ mod tests {
             BackgroundImageHorizontalAlign::Right
         );
         assert_eq!(image.vertical_align, BackgroundImageVerticalAlign::Top);
-        assert!(settings_dialog(&image).check().is_ok());
+        assert!(settings_dialog(&image, false).check().is_ok());
     }
 
     #[test]
@@ -476,6 +541,23 @@ mod tests {
         let mut result = image.clone();
         assert!(apply_form(&mut result, &values).is_err());
         assert_eq!(result, image);
+        let mut values = form_values();
+        values.remove("mascot");
+        assert!(apply_form(&mut result, &values).is_err());
+        assert_eq!(result, image);
+        values.insert("mascot".into(), PromptValue::Choice("unknown".into()));
+        assert!(apply_form(&mut result, &values).is_err());
+        assert_eq!(result, image);
+    }
+
+    #[test]
+    fn mascot_dropdown_accepts_both_states() {
+        for (choice, expected) in [("on", true), ("off", false)] {
+            let mut values = form_values();
+            values.insert("mascot".into(), PromptValue::Choice(choice.into()));
+            let mut image = BackgroundImage::new("");
+            assert_eq!(apply_form(&mut image, &values), Ok(expected));
+        }
     }
 
     #[test]
@@ -484,16 +566,21 @@ mod tests {
         assert_eq!(read_saved_background(directory.path()).unwrap(), None);
         let mut image = BackgroundImage::new("/wallpapers/a \"quote\".jpg");
         apply_form(&mut image, &form_values()).unwrap();
-        save_background(directory.path(), &image).unwrap();
+        let mut saved = SavedBackground {
+            image: image.clone(),
+            mascot_enabled: Some(false),
+        };
+        save_background(directory.path(), &saved).unwrap();
         assert_eq!(
             read_saved_background(directory.path()).unwrap(),
-            Some(image.clone())
+            Some(saved.clone())
         );
         image.path.clear();
-        save_background(directory.path(), &image).unwrap();
+        save_image(directory.path(), &image).unwrap();
+        saved.image = image;
         assert_eq!(
             read_saved_background(directory.path()).unwrap(),
-            Some(image)
+            Some(saved)
         );
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
     }
@@ -505,7 +592,48 @@ mod tests {
         assert!(read_saved_background(directory.path()).is_err());
         std::fs::remove_file(directory.path().join(STATE_FILE)).unwrap();
         std::fs::create_dir(directory.path().join(STATE_FILE)).unwrap();
-        assert!(save_background(directory.path(), &BackgroundImage::new("/a.jpg")).is_err());
+        assert!(save_background(
+            directory.path(),
+            &SavedBackground {
+                image: BackgroundImage::new("/a.jpg"),
+                mascot_enabled: Some(true),
+            }
+        )
+        .is_err());
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn old_saved_state_remains_compatible_and_retains_mascot_setting() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(
+            directory.path().join(STATE_FILE),
+            "terminal {\n background_image \"/old.jpg\"\n}",
+        )
+        .unwrap();
+        let old = read_saved_background(directory.path()).unwrap().unwrap();
+        assert_eq!(old.mascot_enabled, None);
+        save_image(directory.path(), &BackgroundImage::new("/new.jpg")).unwrap();
+        assert_eq!(
+            read_saved_background(directory.path())
+                .unwrap()
+                .unwrap()
+                .mascot_enabled,
+            None
+        );
+        for enabled in [false, true] {
+            let saved = SavedBackground {
+                image: BackgroundImage::new("/new.jpg"),
+                mascot_enabled: Some(enabled),
+            };
+            save_background(directory.path(), &saved).unwrap();
+            save_image(directory.path(), &BackgroundImage::new("")).unwrap();
+            let restored = read_saved_background(directory.path()).unwrap().unwrap();
+            assert_eq!(restored.mascot_enabled, Some(enabled));
+            assert!(restored.image.path.is_empty());
+            assert!(!saved_background_config(&restored)
+                .unwrap()
+                .contains("background_mascot \""));
+        }
     }
 }
